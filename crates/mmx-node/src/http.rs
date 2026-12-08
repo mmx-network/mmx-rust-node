@@ -15,7 +15,7 @@ use std::{
 use vnx::serde_json::json;
 const MAX_BODY: usize = 1024 * 1024;
 const MAX_HEADERS: usize = 16 * 1024;
-const MAX_CONNECTIONS: usize = 8;
+const DEFAULT_TIMEOUT: Duration = Duration::from_secs(5);
 struct Deadline {
     stream: TcpStream,
     end: Instant,
@@ -261,17 +261,40 @@ pub struct HttpServer {
     thread: Option<JoinHandle<()>>,
 }
 impl HttpServer {
+    pub const DEFAULT_MAX_CONNECTIONS: usize = 8;
+
     pub fn bind(address: &str, node: Arc<Mutex<Node>>) -> Result<Self> {
-        Self::bind_with_timeout(address, node, Duration::from_secs(5))
+        Self::bind_with_limit(address, node, Self::DEFAULT_MAX_CONNECTIONS)
     }
+
+    pub fn bind_with_limit(
+        address: &str,
+        node: Arc<Mutex<Node>>,
+        max_connections: usize,
+    ) -> Result<Self> {
+        Self::bind_with_limits(address, node, DEFAULT_TIMEOUT, max_connections)
+    }
+
     /// Absolute connection lifetime for socket I/O, including slow chunked bodies.
     pub fn bind_with_timeout(
         address: &str,
         node: Arc<Mutex<Node>>,
         timeout: Duration,
     ) -> Result<Self> {
+        Self::bind_with_limits(address, node, timeout, Self::DEFAULT_MAX_CONNECTIONS)
+    }
+
+    fn bind_with_limits(
+        address: &str,
+        node: Arc<Mutex<Node>>,
+        timeout: Duration,
+        max_connections: usize,
+    ) -> Result<Self> {
         if timeout.is_zero() {
             return Err(error("HTTP timeout must be positive"));
+        }
+        if max_connections == 0 {
+            return Err(error("HttpServer.max_connections must be positive"));
         }
         let listener = TcpListener::bind(address)?;
         let address = listener.local_addr()?.to_string();
@@ -300,7 +323,7 @@ impl HttpServer {
                         }
                     }
                     match listener.accept() {
-                        Ok((stream, _)) if workers.len() < MAX_CONNECTIONS => {
+                        Ok((stream, _)) if workers.len() < max_connections => {
                             let Ok(copy) = stream.try_clone() else {
                                 continue;
                             };
@@ -316,10 +339,13 @@ impl HttpServer {
                             }
                             let node = node.clone();
                             let cache = cache.clone();
-                            workers.push(thread::spawn(move || {
+                            match thread::Builder::new().spawn(move || {
                                 let _lease = lease;
                                 let _ = serve(stream, &node, timeout, cache.as_ref());
-                            }));
+                            }) {
+                                Ok(worker) => workers.push(worker),
+                                Err(_) => thread::sleep(Duration::from_millis(10)),
+                            }
                         }
                         Ok(_) => (),
                         Err(e) if e.kind() == io::ErrorKind::WouldBlock => {

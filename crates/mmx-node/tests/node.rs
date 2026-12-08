@@ -970,6 +970,37 @@ fn peer_socket_has_only_native_router_methods_and_never_executes_validation() {
     server.shutdown();
 }
 #[test]
+fn http_connection_limit_can_admit_more_than_the_default() {
+    let (network, _, _, _) = fixture();
+    let limit = rpc::HttpServer::DEFAULT_MAX_CONNECTIONS + 1;
+    let server = rpc::HttpServer::bind_with_limit("127.0.0.1:0", node(&network), limit).unwrap();
+    let mut clients: Vec<_> = (0..limit)
+        .map(|_| {
+            let mut stream = TcpStream::connect(server.address()).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            stream
+                .write_all(b"GET /wapi/node/info HTTP/1.1\r\nHost: test\r\n")
+                .unwrap();
+            stream
+        })
+        .collect();
+
+    let mut excess = TcpStream::connect(server.address()).unwrap();
+    excess
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .unwrap();
+    assert_eq!(excess.read(&mut [0]).unwrap(), 0);
+
+    let mut last = clients.pop().unwrap();
+    last.write_all(b"\r\n").unwrap();
+    let mut reply = String::new();
+    last.read_to_string(&mut reply).unwrap();
+    assert!(reply.starts_with("HTTP/1.1 503"), "{reply}");
+}
+
+#[test]
 fn http_deadlines_isolate_slow_clients_and_shutdown_cancels_reads() {
     let (network, _, _, _) = fixture();
     let n = node(&network);

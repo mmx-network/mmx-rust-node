@@ -286,7 +286,11 @@ fn main() -> Result<()> {
         .map(|address| peer::Server::bind(&address, node.clone()))
         .transpose()?;
     let mut vnx = rpc::vnx_server(options.rpc.parse()?, node.clone())?;
-    let mut http = rpc::HttpServer::bind(&options.http, node.clone())?;
+    let max_http_connections = config
+        .read("HttpServer.max_connections")?
+        .unwrap_or(rpc::HttpServer::DEFAULT_MAX_CONNECTIONS);
+    let mut http =
+        rpc::HttpServer::bind_with_limit(&options.http, node.clone(), max_http_connections)?;
     println!(
         "P2P {}, VNX RPC {}, HTTP http://{}/rpc",
         p2p.as_ref()

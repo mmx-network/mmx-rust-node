@@ -45,6 +45,8 @@ its own executable directory.
 
 Run any command with `--help` for its options.
 
+For NixOS, see the [private, public RPC, and public seed configurations](nix/README.md).
+
 ## Start a node
 
 From the Rust repository directory:
@@ -399,6 +401,10 @@ curl -sS 'http://127.0.0.1:11380/wapi/address/history?id=mmx1...&limit=100'
 Every node defaults to a **64 MiB in-process public REST response cache**.
 It stores final WebAPI JSON responses. Internal node methods bypass it on both
 VNX and HTTP JSON-RPC, including internal queries used to render a REST miss.
+The HTTP listener accepts up to eight concurrent connections by default.
+Set `HttpServer.max_connections` to a positive integer to raise this limit
+for dedicated RPC servers.
+
 Dedicated RPC servers can use `--rpc-cache-mb 2048` or
 `--rpc-cache-mb 4096` (2 / 4 GiB). The equivalent configuration setting is
 `Node.rpc_cache_size_mb`; the command-line option takes precedence. Zero disables
