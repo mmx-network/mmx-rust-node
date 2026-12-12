@@ -23,6 +23,7 @@ k256.workspace = true
 thiserror.workspace = true
 zstd = "0.13"
 httparse = "1"
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "sync", "time"] }
 ctrlc = "3"
 tempfile.workspace = true
 rand = "0.8"

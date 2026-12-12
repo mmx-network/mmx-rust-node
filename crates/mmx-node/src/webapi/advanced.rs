@@ -1,4 +1,4 @@
-use super::{render, storage::View, Request, Response};
+use super::{render, storage::View, Request, Response, Route};
 use crate::{error, Result};
 use mmx_vm::Value as Vm;
 use vnx::serde_json::{self, json, Value};
@@ -17,20 +17,20 @@ impl Request<'_> {
             .as_bool()
             .unwrap_or(false))
     }
-    pub(super) fn advanced(&mut self, path: &str, body: &[u8]) -> Result<Option<Response>> {
-        let value = match path {
-            "/contract/storage" => {
+    pub(super) fn advanced(&mut self, route: Route, body: &[u8]) -> Result<Option<Response>> {
+        let value = match route {
+            Route::Storage => {
                 let id = self.addr("id")?;
                 json!(View::capture(self)?.data(id)?)
             }
-            "/contract/storage/field" => {
+            Route::StorageField => {
                 let id = self.addr("id")?;
                 let name = self.required("name")?;
                 let mut view = View::capture(self)?;
                 let (var, offset) = view.field(id, name)?;
                 json!({"address":offset,"value":view.resolve(id,var,0)?})
             }
-            "/contract/storage/entry" => {
+            Route::StorageEntry => {
                 let id = self.addr("id")?;
                 let name = self.required("name")?;
                 let mut view = View::capture(self)?;
@@ -53,7 +53,7 @@ impl Request<'_> {
                 };
                 json!({"address":offset,"key":key,"value":view.resolve(id,var,0)?})
             }
-            "/contract/call" => {
+            Route::ContractCall => {
                 let id = self.addr("id")?;
                 let method = self.required("method")?;
                 let body: Value = if body.is_empty() {
@@ -87,7 +87,7 @@ impl Request<'_> {
                 let value = View::capture(self)?.call(self, id, method, &args, user, deposit)?;
                 return Ok(Some(Response::json(200, value)?));
             }
-            "/plotnft" => {
+            Route::PlotNft => {
                 let id = self.addr("id")?;
                 if id == [0; 32] {
                     return Err(error("plotnft?id"));
@@ -109,7 +109,7 @@ impl Request<'_> {
                     "owner":field("owner")["address"],"is_locked":locked,"target":if locked{field("target")["address"].clone()}else{Value::Null},
                     "unlock_height":unlock,"server_url":field("server_url")})
             }
-            "/node/graph/blocks" => {
+            Route::BlockGraph => {
                 let limit = self.limit(1000, 1000)?;
                 let step = self.number("step", 90)?;
                 if step == 0 {

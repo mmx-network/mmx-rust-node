@@ -91,6 +91,9 @@ impl PeerState {
     pub fn begin_resync(&self) {
         self.height.fetch_and(!SYNCED, Ordering::Release);
     }
+    pub fn height(&self) -> u32 {
+        self.height.load(Ordering::Acquire) as u32
+    }
     pub fn set_earliest_height(&self, height: u32) {
         self.earliest.store(height, Ordering::Release);
     }
@@ -126,9 +129,7 @@ impl PeerState {
                         .collect(),
                 )
             }
-            "mmx.Node.get_height" => {
-                Value::Uint(u64::from(self.height.load(Ordering::Acquire) as u32))
-            }
+            "mmx.Node.get_height" => Value::Uint(u64::from(self.height())),
             "mmx.Node.get_synced_height" => {
                 let state = self.height.load(Ordering::Acquire);
                 Value::Optional(

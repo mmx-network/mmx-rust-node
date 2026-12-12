@@ -30,6 +30,8 @@ in
       upstream mmx_wapi {
         zone mmx_wapi 64k;
         server 127.0.0.1:${toString rpcPort} max_conns=${toString maxConnections};
+        keepalive 8;
+        keepalive_timeout 4s;
       }
     '';
 
@@ -61,6 +63,8 @@ in
           proxyPass = "http://mmx_wapi/wapi/";
           recommendedProxySettings = false;
           extraConfig = ''
+            proxy_http_version 1.1;
+            proxy_set_header Connection "";
             proxy_connect_timeout 5s;
             proxy_read_timeout 15s;
             proxy_send_timeout 15s;

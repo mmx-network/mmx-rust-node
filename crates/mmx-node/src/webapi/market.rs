@@ -3,7 +3,7 @@
 use super::{
     render::{self, amount},
     storage::View,
-    Request, Response,
+    Request, Response, Route,
 };
 use crate::{error, Result};
 use mmx_execution::chain::public as index;
@@ -280,35 +280,35 @@ impl Request<'_> {
             "price":sums["balance"][1] as f64/10_f64.powi(decimals[1])/(sums["balance"][0] as f64/10_f64.powi(decimals[0]))});
         Ok(Swap { id, tokens, value })
     }
-    pub(super) fn market(&mut self, path: &str) -> Result<Option<Response>> {
+    pub(super) fn market(&mut self, route: Route) -> Result<Option<Response>> {
         if !matches!(
-            path,
-            "/offers"
-                | "/offer"
-                | "/offer/trade_estimate"
-                | "/trade_history"
-                | "/swap/list"
-                | "/swap/info"
-                | "/swap/user_info"
-                | "/swap/history"
-                | "/swap/trade_estimate"
+            route,
+            Route::Offers
+                | Route::Offer
+                | Route::OfferEstimate
+                | Route::TradeHistory
+                | Route::Swaps
+                | Route::Swap
+                | Route::SwapUser
+                | Route::SwapHistory
+                | Route::SwapEstimate
         ) {
             return Ok(None);
         }
         if matches!(
-            path,
-            "/offers" | "/swap/list" | "/swap/history" | "/trade_history"
+            route,
+            Route::Offers | Route::Swaps | Route::SwapHistory | Route::TradeHistory
         ) && self.query.get("limit").is_some_and(|v| v == "0")
         {
             return Ok(Some(Response::json(200, json!([]))?));
         }
         let mut view = View::capture(self)?;
-        let value = match path {
-            "/offer" => {
+        let value = match route {
+            Route::Offer => {
                 let info = self.offer(self.addr("id")?, &mut view)?;
                 self.render_offer(&info)?
             }
-            "/offers" => {
+            Route::Offers => {
                 let limit = self.limit(100, 1000)? as usize;
                 let bid = self
                     .query
@@ -370,7 +370,7 @@ impl Request<'_> {
                     .map(|info| self.render_offer(info))
                     .collect::<Result<Vec<_>>>()?)
             }
-            "/offer/trade_estimate" => {
+            Route::OfferEstimate => {
                 let info = self.offer(self.addr("id")?, &mut view)?;
                 self.currency(info.bid)?;
                 self.currency(info.ask)?;
@@ -402,8 +402,8 @@ impl Request<'_> {
                 }
                 out
             }
-            "/swap/info" => self.swap(self.addr("id")?, &mut view)?.value,
-            "/swap/list" => {
+            Route::Swap => self.swap(self.addr("id")?, &mut view)?.value,
+            Route::Swaps => {
                 let limit = self.limit(50, 100)? as usize;
                 let since = self.number("since", 0)?;
                 let token = self
@@ -473,7 +473,7 @@ impl Request<'_> {
                     .map(|v| v.value)
                     .collect::<Vec<_>>())
             }
-            "/swap/user_info" => {
+            Route::SwapUser => {
                 let swap = self.swap(self.addr("id")?, &mut view)?;
                 let user = self.addr("user")?;
                 let data =
@@ -517,7 +517,7 @@ impl Request<'_> {
                 json!({"pool_idx":data["pool_idx"].as_i64().unwrap_or(-1),"tokens":swap.value["tokens"],"symbols":swap.value["symbols"],"balance":amounts(balance),"fees_earned":amounts(fees),
                     "equivalent_liquidity":amounts(liquidity),"unlock_height":data["unlock_height"].as_u64().unwrap_or(0),"swap":swap.value})
             }
-            "/swap/trade_estimate" => {
+            Route::SwapEstimate => {
                 let swap = self.swap(self.addr("id")?, &mut view)?;
                 let i = self.number("index", u32::MAX)? as usize;
                 if i >= 2 {
@@ -559,7 +559,7 @@ impl Request<'_> {
                 json!({"trade":amount_str(trade,decimals_k),"fee":amount_str(result[1],decimals_k),"fee_percent":100.*result[1] as f64/(trade as f64+result[1] as f64),
                     "avg_price":(trade as f64/10_f64.powi(decimals_k))/(input as f64/10_f64.powi(decimals_i))})
             }
-            "/swap/history" => {
+            Route::SwapHistory => {
                 let swap = self.swap(self.addr("id")?, &mut view)?;
                 let limit = self.limit(100, 1000)? as usize;
                 let rows = view.rows(index::EXECUTIONS, &swap.id, 40, limit)?;
@@ -619,7 +619,7 @@ impl Request<'_> {
                 }
                 json!(out)
             }
-            "/trade_history" => {
+            Route::TradeHistory => {
                 let limit = self.limit(100, 1000)? as usize;
                 let since = self.number("since", 0)?;
                 let bid = self

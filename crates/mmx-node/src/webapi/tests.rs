@@ -1,4 +1,5 @@
 use super::*;
+use mmx_types::VnxType;
 use std::time::Duration;
 fn get(node: &Arc<Mutex<Node>>, path: &str) -> Response {
     let cache = node.lock().unwrap().rpc_cache.clone();
@@ -15,6 +16,7 @@ fn get(node: &Arc<Mutex<Node>>, path: &str) -> Response {
 fn public_rest_sync_gate_native_rendering_and_database_free_cached_hits() {
     let (node, _, _) = crate::rpc::tests::fixture();
     assert_eq!(get(&node, "/wapi/node/info").status, 503);
+    assert_eq!(get(&node, "/wapi/").status, 503);
     let cache = node.lock().unwrap().rpc_cache.clone().unwrap();
     rpc::cache::web_ready_for_test(&cache);
     let result = get(&node, "/wapi/block?height=0");
@@ -41,6 +43,21 @@ fn public_rest_sync_gate_native_rendering_and_database_free_cached_hits() {
     );
     assert_eq!(hit.status, 200);
     assert_eq!(hit.body, result.body);
+    for (target, status) in [
+        ("/wapi/", 404),
+        ("/wapi/no-such-route", 404),
+        ("/wapi/wallet/seed", 403),
+    ] {
+        let reply = respond(
+            &node,
+            Some(&cache),
+            "GET",
+            target,
+            &[],
+            Instant::now() + Duration::from_millis(100),
+        );
+        assert_eq!(reply.status, status);
+    }
     drop(locked);
     assert_eq!(get(&node, "/wapi/header?height=4294967295").status, 204);
     assert_eq!(get(&node, "/wapi/headers?limit=101").status, 400);
@@ -348,7 +365,7 @@ fn http_rest_get_head_options_errors_and_json_rpc_share_the_listener() {
             .unwrap();
         write!(
             socket,
-            "{method} {path} HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\n\r\n{body}",
+            "{method} {path} HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
             body.len()
         )
         .unwrap();

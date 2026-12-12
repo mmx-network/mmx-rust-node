@@ -8,7 +8,6 @@ mod storage;
 #[cfg(test)]
 mod tests;
 use crate::{error, rpc, Node, Result};
-use mmx_types::VnxType;
 use render::{address, amount, uint, Context};
 use std::{
     cell::Cell,
@@ -35,7 +34,7 @@ impl Response {
             content_type: "application/json",
         })
     }
-    fn text(status: u16, value: &str) -> Self {
+    pub(crate) fn text(status: u16, value: &str) -> Self {
         Self {
             status,
             body: value.as_bytes().to_vec(),
@@ -80,6 +79,94 @@ fn query(target: &str) -> Result<(&str, BTreeMap<String, String>)> {
     }
     Ok((path, out))
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Route {
+    ChainInfo,
+    NodeInfo,
+    Header,
+    Block,
+    Headers,
+    Contract,
+    Address,
+    Balance,
+    AddressHistory,
+    Transaction,
+    Transactions,
+    Supply,
+    Validate,
+    Broadcast,
+    Storage,
+    StorageField,
+    StorageEntry,
+    ContractCall,
+    PlotNft,
+    BlockGraph,
+    Farmers,
+    Farmer,
+    FarmerBlocks,
+    ExecutionHistory,
+    Offers,
+    Offer,
+    OfferEstimate,
+    TradeHistory,
+    Swaps,
+    Swap,
+    SwapUser,
+    SwapHistory,
+    SwapEstimate,
+    Forbidden,
+    Unknown,
+}
+impl Route {
+    fn from_path(path: &str) -> Self {
+        match path {
+            "/chain/info" => Self::ChainInfo,
+            "/node/info" => Self::NodeInfo,
+            "/header" => Self::Header,
+            "/block" => Self::Block,
+            "/headers" => Self::Headers,
+            "/contract" => Self::Contract,
+            "/address" => Self::Address,
+            "/balance" => Self::Balance,
+            "/address/history" => Self::AddressHistory,
+            "/transaction" => Self::Transaction,
+            "/transactions" => Self::Transactions,
+            "/supply" => Self::Supply,
+            "/transaction/validate" => Self::Validate,
+            "/transaction/broadcast" => Self::Broadcast,
+            "/contract/storage" => Self::Storage,
+            "/contract/storage/field" => Self::StorageField,
+            "/contract/storage/entry" => Self::StorageEntry,
+            "/contract/call" => Self::ContractCall,
+            "/plotnft" => Self::PlotNft,
+            "/node/graph/blocks" => Self::BlockGraph,
+            "/farmers" => Self::Farmers,
+            "/farmer" => Self::Farmer,
+            "/farmer/blocks" => Self::FarmerBlocks,
+            "/contract/exec_history" => Self::ExecutionHistory,
+            "/offers" => Self::Offers,
+            "/offer" => Self::Offer,
+            "/offer/trade_estimate" => Self::OfferEstimate,
+            "/trade_history" => Self::TradeHistory,
+            "/swap/list" => Self::Swaps,
+            "/swap/info" => Self::Swap,
+            "/swap/user_info" => Self::SwapUser,
+            "/swap/history" => Self::SwapHistory,
+            "/swap/trade_estimate" => Self::SwapEstimate,
+            "/exit" | "/node/exit" | "/node/log" | "/blocks" | "/passphrase/validate" => {
+                Self::Forbidden
+            }
+            path if path.starts_with("/wallet/")
+                || path.starts_with("/farm/")
+                || path.starts_with("/config/") =>
+            {
+                Self::Forbidden
+            }
+            _ => Self::Unknown,
+        }
+    }
+}
+
 struct Request<'a> {
     node: &'a Arc<Mutex<Node>>,
     end: Instant,
@@ -200,10 +287,10 @@ impl Request<'_> {
         self.currencies(&tx)?;
         transaction_value(&self.context, &tx, &id, &height, &block)
     }
-    fn handle(&mut self, path: &str, body: &[u8], synced_since: u32) -> Result<Response> {
-        let value = match path {
-            "/chain/info" => self.context.render(&self.call("get_params", json!({}))?)?,
-            "/node/info" => {
+    fn handle(&mut self, route: Route, body: &[u8], synced_since: u32) -> Result<Response> {
+        let value = match route {
+            Route::ChainInfo => self.context.render(&self.call("get_params", json!({}))?)?,
+            Route::NodeInfo => {
                 let header = self.call("get_header_at", json!({"height":self.context.height}))?;
                 let p = &self.context.params;
                 let difference = header["space_diff"].as_u64().unwrap_or(0);
@@ -248,13 +335,13 @@ impl Request<'_> {
                     "average_txfee":amount(average.into(),p.decimals),"genesis_hash":render::hex(&render::bytes(&self.call("get_genesis_hash",json!({}))?)?),
                     "node_version":env!("CARGO_PKG_VERSION"),"node_commit":option_env!("MMX_NODE_COMMIT").unwrap_or("rust")})
             }
-            "/header" | "/block" => {
+            Route::Header | Route::Block => {
                 if !self.query.contains_key("height") && !self.query.contains_key("hash") {
                     return Ok(Response::text(400, "block/header requires hash or height"));
                 }
-                self.block(path == "/header")?
+                self.block(route == Route::Header)?
             }
-            "/headers" => {
+            Route::Headers => {
                 let mut limit = self.limit(20, 100)?;
                 let offset = self.number("offset", 0)?;
                 if limit == 0 {
@@ -279,12 +366,12 @@ impl Request<'_> {
                 }
                 json!(out)
             }
-            "/contract" => {
+            Route::Contract => {
                 let value = self.call("get_contract", json!({"address":self.addr("id")?}))?;
                 // C++ returns JSON null for a nonexistent contract.
                 return Response::json(200, self.context.render(&value)?);
             }
-            "/address" | "/balance" => {
+            Route::Address | Route::Balance => {
                 let id = self.addr("id")?;
                 let limit = self.limit(100, 1000)?;
                 let currency = self
@@ -299,13 +386,13 @@ impl Request<'_> {
                 for pair in pairs {
                     self.currency(address(&pair[0])?)?;
                 }
-                let locked = path == "/balance" && self.locked(id)?;
+                let locked = route == Route::Balance && self.locked(id)?;
                 let mut rows = Vec::new();
                 let mut nfts = Vec::new();
                 for pair in pairs {
                     let token = address(&pair[0])?;
                     let count = uint(&pair[1])?;
-                    if path == "/address" {
+                    if route == Route::Address {
                         rows.push(self.context.output(token, count));
                     } else if let Some(info) = self.context.currencies.get(&token) {
                         if info.nft {
@@ -317,7 +404,7 @@ impl Request<'_> {
                         }
                     }
                 }
-                if path == "/address" {
+                if route == Route::Address {
                     json!({"balances":rows,"contract":self.context.render(&self.call("get_contract",json!({"address":id}))?)?})
                 } else if currency.is_some() {
                     if let Some(row) = rows.into_iter().next() {
@@ -331,7 +418,7 @@ impl Request<'_> {
                     json!({"balances":rows,"nfts":nfts})
                 }
             }
-            "/address/history" => {
+            Route::AddressHistory => {
                 let id = self.addr("id")?;
                 let limit = self.limit(100, 1000)?;
                 let currency = self
@@ -368,8 +455,8 @@ impl Request<'_> {
                 }
                 self.context.typed(&rows, "vector<mmx.tx_entry_t>", 0)?
             }
-            "/transaction" => self.transaction(json!(self.hash("id")?))?,
-            "/transactions" => {
+            Route::Transaction => self.transaction(json!(self.hash("id")?))?,
+            Route::Transactions => {
                 let limit = self.limit(100, 1000)? as usize;
                 let limit = if limit == 0 { 100 } else { limit };
                 let offset = self.number("offset", 0)? as usize;
@@ -399,7 +486,7 @@ impl Request<'_> {
                 }
                 json!(out)
             }
-            "/supply" => {
+            Route::Supply => {
                 let id = self.addr("id")?;
                 self.currency(id)?;
                 let total = storage::View::capture(self)?.circulating(id)?;
@@ -411,7 +498,7 @@ impl Request<'_> {
                     .decimals;
                 amount(total, decimals)
             }
-            "/transaction/validate" | "/transaction/broadcast" => {
+            Route::Validate | Route::Broadcast => {
                 if body.is_empty() {
                     return Ok(Response::text(
                         400,
@@ -422,34 +509,23 @@ impl Request<'_> {
                 tx["__type"] = json!("mmx.Transaction");
                 let tx = render::native(&tx, "mmx.Transaction", 0)?;
                 let result = self.call("validate", json!({"tx":tx}))?;
-                if path.ends_with("broadcast") {
+                if route == Route::Broadcast {
                     self.call("add_transaction", json!({"tx":tx,"pre_validate":false}))?;
                     return Ok(Response::text(200, ""));
                 }
                 self.context.render(&result)?
             }
-            path if path.starts_with("/wallet/")
-                || path.starts_with("/farm/")
-                || path.starts_with("/config/")
-                || path == "/exit"
-                || path == "/node/exit"
-                || path == "/node/log"
-                || path == "/blocks"
-                || path == "/passphrase/validate" =>
-            {
-                return Ok(Response::text(403, "permission denied"))
-            }
             _ => {
-                if let Some(response) = self.advanced(path, body)? {
+                if let Some(response) = self.advanced(route, body)? {
                     return Ok(response);
                 }
-                if let Some(response) = self.indexed(path)? {
+                if let Some(response) = self.indexed(route)? {
                     return Ok(response);
                 }
-                if let Some(response) = self.market(path)? {
+                if let Some(response) = self.market(route)? {
                     return Ok(response);
                 }
-                return Ok(Response::text(404, "unknown WebAPI route"));
+                unreachable!("handled WebAPI route");
             }
         };
         if value.is_null() {
@@ -512,6 +588,14 @@ fn transaction_value(
     Ok(out)
 }
 
+pub(crate) fn method_response(method: &str) -> Option<Response> {
+    match method {
+        "GET" | "HEAD" | "POST" => None,
+        "OPTIONS" => Some(Response::text(200, "")),
+        _ => Some(Response::text(405, "invalid method")),
+    }
+}
+
 pub(crate) fn respond(
     node: &Arc<Mutex<Node>>,
     cache: Option<&rpc::cache::Shared>,
@@ -521,20 +605,27 @@ pub(crate) fn respond(
     end: Instant,
 ) -> Response {
     let result = (|| -> Result<Response> {
-        if method == "OPTIONS" {
-            return Ok(Response::text(200, ""));
-        }
-        if !matches!(method, "GET" | "HEAD" | "POST") {
-            return Ok(Response::text(405, "invalid method"));
+        if let Some(response) = method_response(method) {
+            return Ok(response);
         }
         let (path, query) = query(target)?;
-        let cacheable = matches!(method, "GET" | "HEAD")
-            && !path.starts_with("/transaction/")
-            && path != "/contract/call";
-        let key = cache_key(path, &query)?;
+        let route = Route::from_path(path);
         let Some(cache) = cache else {
             return Ok(Response::text(503, "lost sync with network"));
         };
+        if matches!(route, Route::Forbidden | Route::Unknown) {
+            if !rpc::cache::web_probe(cache, None).ready {
+                return Ok(Response::text(503, "lost sync with network"));
+            }
+            return Ok(match route {
+                Route::Forbidden => Response::text(403, "permission denied"),
+                _ => Response::text(404, "unknown WebAPI route"),
+            });
+        }
+        let cacheable = matches!(method, "GET" | "HEAD")
+            && !path.starts_with("/transaction/")
+            && route != Route::ContractCall;
+        let key = cache_key(path, &query)?;
         for _ in 0..3 {
             if Instant::now() >= end {
                 return Err(error("WebAPI request deadline"));
@@ -551,13 +642,13 @@ pub(crate) fn respond(
                 });
             }
             let response = (|| -> Result<(Response, Option<Watch>)> {
-                let params = rpc::web_query(node, "get_params", json!({}), end)?;
-                let params = mmx_types::mmx::ChainParams::decode(
-                    &rpc::from_json_record(&params)?.encode()?,
-                )?;
-                let height = rpc::web_query(node, "get_height", json!({}), end)?
-                    .as_u64()
-                    .ok_or_else(|| error("invalid height"))? as u32;
+                let (params, height) = {
+                    let node = rpc::lock_node_until(node, end)?;
+                    (
+                        node.chain.selected().params().clone(),
+                        node.peer_state().height(),
+                    )
+                };
                 let mut request = Request {
                     node,
                     end,
@@ -566,7 +657,7 @@ pub(crate) fn respond(
                     watch: None,
                     bytes: Cell::new(0),
                 };
-                let response = request.handle(path, body, probe.since)?;
+                let response = request.handle(route, body, probe.since)?;
                 Ok((response, request.watch))
             })();
             // Never return a composite read assembled across a publication.

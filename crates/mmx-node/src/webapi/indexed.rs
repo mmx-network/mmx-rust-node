@@ -1,4 +1,4 @@
-use super::{render, storage::View, Request, Response};
+use super::{render, storage::View, Request, Response, Route};
 use crate::{error, Result};
 use mmx_consensus::Record;
 use mmx_execution::chain::public as index;
@@ -13,16 +13,16 @@ fn integer(value: u128) -> Value {
     }
 }
 impl Request<'_> {
-    pub(super) fn indexed(&mut self, path: &str) -> Result<Option<Response>> {
-        let value = match path {
-            "/farmers" => {
+    pub(super) fn indexed(&mut self, route: Route) -> Result<Option<Response>> {
+        let value = match route {
+            Route::Farmers => {
                 let limit = self.limit(100, 1000)? as usize;
                 let mut view = View::capture(self)?;
                 view.require_index()?;
                 let rows = view.rows(index::RANKING, &[], 41, limit)?;
                 json!(rows.into_iter().map(|row|json!({"farmer_key":render::hex(&row.key[8..]),"block_count":u64::from_le_bytes(row.value.try_into().unwrap())})).collect::<Vec<_>>())
             }
-            "/farmer" | "/farmer/blocks" => {
+            Route::Farmer | Route::FarmerBlocks => {
                 let key = vnx::util::from_hex_string(self.required("id")?)?;
                 if key.len() != 33 || key.iter().all(|v| *v == 0) {
                     return Err(error("invalid farmer key"));
@@ -30,7 +30,7 @@ impl Request<'_> {
                 let since = self.number("since", 0)?;
                 let mut view = View::capture(self)?;
                 view.require_index()?;
-                if path == "/farmer/blocks" {
+                if route == Route::FarmerBlocks {
                     let limit = self.limit(50, 1000)? as usize;
                     let rows = view.rows(index::FARMER_BLOCKS, &key, 37, limit)?;
                     let mut out = Vec::new();
@@ -98,7 +98,7 @@ impl Request<'_> {
                         "rewards":rewards.into_iter().map(|(id,amount)|json!({"address":mmx_vm::address::encode(&id),"amount":integer(amount),"value":amount as f64/10_f64.powi(self.context.params.decimals)})).collect::<Vec<_>>()})
                 }
             }
-            "/contract/exec_history" => {
+            Route::ExecutionHistory => {
                 let id = self.addr("id")?;
                 let limit = self.limit(100, 1000)? as usize;
                 let mut view = View::capture(self)?;

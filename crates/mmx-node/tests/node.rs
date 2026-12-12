@@ -981,7 +981,7 @@ fn http_connection_limit_can_admit_more_than_the_default() {
                 .set_read_timeout(Some(Duration::from_secs(2)))
                 .unwrap();
             stream
-                .write_all(b"GET /wapi/node/info HTTP/1.1\r\nHost: test\r\n")
+                .write_all(b"GET /wapi/node/info HTTP/1.1\r\nHost: test\r\nConnection: close\r\n")
                 .unwrap();
             stream
         })
@@ -998,6 +998,63 @@ fn http_connection_limit_can_admit_more_than_the_default() {
     let mut reply = String::new();
     last.read_to_string(&mut reply).unwrap();
     assert!(reply.starts_with("HTTP/1.1 503"), "{reply}");
+}
+
+#[test]
+fn http_keep_alive_reuses_the_socket_across_framed_requests() {
+    use std::io::{BufRead, BufReader};
+
+    fn reply(socket: &mut BufReader<TcpStream>, head: bool) -> (String, Vec<u8>) {
+        let mut headers = String::new();
+        loop {
+            let start = headers.len();
+            assert_ne!(socket.read_line(&mut headers).unwrap(), 0);
+            if &headers[start..] == "\r\n" {
+                break;
+            }
+        }
+        let size = headers
+            .lines()
+            .find_map(|line| line.strip_prefix("Content-Length: "))
+            .map_or(0, |size| size.parse().unwrap());
+        let mut body = vec![0; if head { 0 } else { size }];
+        socket.read_exact(&mut body).unwrap();
+        (headers, body)
+    }
+
+    let (network, _, _, _) = fixture();
+    let server = rpc::HttpServer::bind("127.0.0.1:0", node(&network)).unwrap();
+    let stream = TcpStream::connect(server.address()).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .unwrap();
+    let mut socket = BufReader::new(stream);
+    socket.get_mut().write_all(
+        b"HEAD /wapi/node/info HTTP/1.1\r\nHost: test\r\n\r\nOPTIONS /wapi/ HTTP/1.1\r\nHost: test\r\n\r\n",
+    ).unwrap();
+    assert!(reply(&mut socket, true).0.starts_with("HTTP/1.1 503"));
+    assert!(reply(&mut socket, false).0.starts_with("HTTP/1.1 200"));
+
+    let body = br#"{"jsonrpc":"2.0","id":17,"method":"get_status"}"#;
+    write!(
+        socket.get_mut(),
+        "POST /rpc HTTP/1.1\r\nHost: test\r\nTransfer-Encoding: chunked\r\n\r\n{:X}\r\n",
+        body.len()
+    )
+    .unwrap();
+    socket.get_mut().write_all(body).unwrap();
+    socket.get_mut().write_all(
+        b"\r\n0\r\n\r\nOPTIONS /wapi/ HTTP/1.1\r\nHost: test\r\nConnection: keep-alive, close\r\n\r\n",
+    ).unwrap();
+    let (headers, body) = reply(&mut socket, false);
+    assert!(headers.starts_with("HTTP/1.1 200"));
+    let result: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(result["id"], 17);
+    assert!(result["result"].is_object());
+    let (headers, _) = reply(&mut socket, false);
+    assert!(headers.starts_with("HTTP/1.1 200"));
+    assert!(headers.contains("Connection: close\r\n"));
+    assert_eq!(socket.read(&mut [0]).unwrap(), 0);
 }
 
 #[test]
@@ -1026,7 +1083,7 @@ fn http_deadlines_isolate_slow_clients_and_shutdown_cancels_reads() {
     }
     let body = br#"{"jsonrpc":"2.0","id":1,"method":"get_status"}"#;
     let request = format!(
-        "POST /rpc HTTP/1.1\r\nHost: test\r\nContent-Length: {}\r\n\r\n{}",
+        "POST /rpc HTTP/1.1\r\nHost: test\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
         body.len(),
         std::str::from_utf8(body).unwrap()
     );
@@ -1041,7 +1098,7 @@ fn http_deadlines_isolate_slow_clients_and_shutdown_cancels_reads() {
             "absolute deadline closes incomplete headers and bodies"
         );
     }
-    let chunked=format!("POST /rpc HTTP/1.1\r\nHost: test\r\nTransfer-Encoding: chunked\r\n\r\n{:X}\r\n{}\r\n0\r\n\r\n",body.len(),std::str::from_utf8(body).unwrap());
+    let chunked=format!("POST /rpc HTTP/1.1\r\nHost: test\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n{:X}\r\n{}\r\n0\r\n\r\n",body.len(),std::str::from_utf8(body).unwrap());
     assert!(post(server.address(), chunked.as_bytes()).starts_with("HTTP/1.1 200"));
     assert!(post(
         server.address(),

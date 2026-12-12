@@ -1,5 +1,32 @@
 # C++ performance parity
 
+## HTTP/1 transport and public RPC (2026-12-12)
+
+The C++ node uses the VNX HTTP socket loop and shared workers. Rust now uses
+readiness-driven Tokio socket tasks and a reusable pool of up to 16 synchronous
+RPC workers, capped by `HttpServer.max_connections`. The connection limit
+still applies to all sockets. A worker slot covers execution and transmission,
+so slow readers cannot accumulate full-size RPC responses. Socket idle time and
+each request through its response have separate five-second defaults. Header
+and body size limits and strict request framing remain in effect on reused
+connections. The NixOS NGINX profile pools upstream HTTP/1.1 connections and
+retires them before the node's idle timeout.
+
+REST dispatch identifies unknown and forbidden routes from the path before
+reading node state. Those routes still check readiness from cache metadata.
+Ordinary REST misses read typed parameters and the published height together
+without the generic RPC conversion steps. The existing publication epoch still
+guards composite responses.
+
+In an offline loopback comparison using the same build settings and new genesis
+databases, median fresh-connection `OPTIONS` latency fell from 6.27 to 0.53 ms,
+and JSON-RPC `get_status` fell from 6.44 to 0.86 ms (120 samples each).
+Persistent JSON-RPC measured 0.74 ms median. A local NGINX check saw twelve
+separate client connections reuse one backend socket. The node test suite also
+covers connection admission, slow clients, pipelining, HEAD and chunked framing,
+shutdown and sync readiness. These checks leave public ingress latency and
+sustained mainnet load unmeasured.
+
 ## Node operation logs (2026-11-07)
 
 References inspected: C++ `Node_update.cpp::on_sync_done` announces completed
