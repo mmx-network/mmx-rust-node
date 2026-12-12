@@ -6,6 +6,7 @@ mod bodies;
 mod cache;
 pub mod choice;
 mod codec;
+mod farmers;
 pub mod forks;
 pub mod genesis;
 pub mod history;

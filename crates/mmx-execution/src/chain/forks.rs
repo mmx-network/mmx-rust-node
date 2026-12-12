@@ -3,7 +3,8 @@
 use super::{
     bodies,
     choice::{self, Anchor, Candidate},
-    genesis, invalid, voting, ChainError, ChainResult, ChainState, PreparedExtension,
+    farmers::Ranking,
+    genesis, invalid, public, voting, ChainError, ChainResult, ChainState, PreparedExtension,
     ValidationMode,
 };
 use crate::{
@@ -84,6 +85,7 @@ impl BlockSnapshot {
 }
 pub struct ForkChain {
     observer: Option<Arc<dyn Observer>>,
+    farmer_ranking: Option<Ranking>,
     chain: ChainState,
     archive: Database,
     voting: voting::Voting,
@@ -108,6 +110,7 @@ impl ForkChain {
     pub fn memory(params: mmx::ChainParams) -> Self {
         Self {
             observer: None,
+            farmer_ranking: Some(Ranking::default()),
             chain: ChainState::memory(params),
             archive: Database::memory(),
             voting: voting::Voting::default(),
@@ -141,8 +144,9 @@ impl ForkChain {
     }
     fn with_storage(selected: ChainState, archive: Database) -> ChainResult<Self> {
         let arrival = archive.version();
-        let chain = Self {
+        let mut chain = Self {
             observer: None,
+            farmer_ranking: None,
             chain: selected,
             archive,
             voting: voting::Voting::default(),
@@ -177,6 +181,7 @@ impl ForkChain {
                 return Err(invalid("fork archive genesis mismatch"));
             }
         }
+        chain.farmer_ranking = Ranking::load(chain.chain.storage.database())?;
         Ok(chain)
     }
     pub fn selected(&self) -> &ChainState {
@@ -184,6 +189,27 @@ impl ForkChain {
     }
     pub fn set_observer(&mut self, observer: Option<Arc<dyn Observer>>) {
         self.observer = observer;
+    }
+    pub fn farmer_ranking(&self, limit: usize) -> Option<Vec<([u8; 33], u32)>> {
+        self.farmer_ranking.as_ref().map(|rank| rank.top(limit))
+    }
+    fn publish_farmer_ranking(&mut self, common: u32, blocks: Vec<(u32, [u8; 33])>) {
+        let db = self.chain.storage.database();
+        if let Some(rank) = &mut self.farmer_ranking {
+            let covered =
+                common == rank.tip() || public::index_complete(db, Some(common)).unwrap_or(false);
+            if covered && rank.rewind(common) {
+                rank.extend(blocks);
+                return;
+            }
+        }
+        self.farmer_ranking = match Ranking::load(db) {
+            Ok(rank) => rank,
+            Err(error) => {
+                eprintln!("Farmer ranking unavailable: {error}");
+                None
+            }
+        };
     }
     /// Earliest public block height and lowest permitted rollback target.
     pub fn earliest_height(&self) -> u32 {
@@ -212,6 +238,7 @@ impl ForkChain {
                     Ok(table != "fork_work")
                 })?;
         self.refresh_bodies()?;
+        let migrate_farmers = self.earliest_height() == 0;
         let retained = &self.archive;
         let original = self
             .chain
@@ -219,14 +246,40 @@ impl ForkChain {
             .database()
             .fork(self.chain.storage.database().version())?;
         let selected = self.chain.storage.database_mut().rewrite_values_coalesced(
-            tag,
+            0x4D4D_5843_0000_0003,
             |table, _| {
-                Ok(!matches!(
+                let obsolete = matches!(table, "chain_headers" | "chain_body_transactions");
+                let aggregate = matches!(
                     table,
-                    "chain_headers" | "chain_body_transactions"
-                ))
+                    public::FARMERS | public::FARMER_REWARDS | public::RANKING
+                );
+                Ok(!(obsolete || migrate_farmers && aggregate))
             },
             |table, key, value| {
+                if migrate_farmers && table == public::LEGACY_FARMER_BLOCKS {
+                    let Ok(id) = <Hash>::try_from(value.as_slice()) else {
+                        public::decode_farmer_reward(&value).map_err(|_| {
+                            mmx_db::Error::Corrupt("farmer reward during compaction")
+                        })?;
+                        return Ok(value);
+                    };
+                    let (_, height) = public::farmer_block_key(key).map_err(|_| {
+                        mmx_db::Error::Corrupt("farmer block key during compaction")
+                    })?;
+                    let header = bodies::header(retained, bodies::ARCHIVE, &id)
+                        .map_err(|_| {
+                            mmx_db::Error::Corrupt("farmer block header during compaction")
+                        })?
+                        .filter(|header| header.height == height)
+                        .ok_or(mmx_db::Error::Corrupt(
+                            "farmer block header missing during compaction",
+                        ))?;
+                    return Ok(public::encode_farmer_reward(
+                        header.reward_amount,
+                        header.reward_addr.map_or([0; 32], |address| address.0),
+                    )
+                    .to_vec());
+                }
                 if table != "chain_blocks" || value == bodies::EXTERNAL {
                     return Ok(value);
                 }
@@ -421,6 +474,7 @@ impl ForkChain {
         self.prepared = None;
         if height < tip.height {
             self.chain.revert(height + 1)?;
+            self.publish_farmer_ranking(height, Vec::new());
             self.time_work = Default::default();
             self.voting.reset();
             self.sync_verified.clear();
@@ -553,7 +607,9 @@ impl ForkChain {
             return Err(invalid("fork archive genesis mismatch"));
         }
         self.retain(&block, &[])?; // write-ahead: selected state never references a missing archive
-        self.chain.initialize(assets)
+        let initialized = self.chain.initialize(assets)?;
+        self.farmer_ranking = Some(Ranking::default());
+        Ok(initialized)
     }
     /// Prevalidate and retain an orphan even if its parent or work is missing.
     /// Repeated blocks preserve the first record. Work is deduplicated in a
@@ -1198,6 +1254,7 @@ impl ForkChain {
             let sync_verified = &self.sync_verified;
             let evidence = &self.evidence;
             let mut validated = Vec::new();
+            let mut farmers = Vec::with_capacity(line.len());
             let branch = line.iter().map(|hash| {
                 let block = if let Some(block) = bodies.get(hash) {
                     (*block).clone()
@@ -1224,6 +1281,7 @@ impl ForkChain {
                     }
                     validated.push(block.clone());
                 }
+                farmers.push((uint(&block, "height")? as u32, public::farmer_key(&block)?));
                 Ok((block, work, validation, evidence))
             });
             let replay_started = Instant::now();
@@ -1271,6 +1329,7 @@ impl ForkChain {
             out.replay_time += replay_started.elapsed();
             match replay {
                 Ok(_) => {
+                    self.publish_farmer_ranking(common.height, farmers);
                     if let Some(observer) = &self.observer {
                         if line.iter().any(|hash| !bodies.contains_key(hash)) {
                             observer.reset();

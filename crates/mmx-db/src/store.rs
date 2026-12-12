@@ -180,6 +180,20 @@ impl Store {
             Backend::NativeSnapshot(s) => s.scan_range_bounded(t, start, end, max, budget),
         }
     }
+    /// Return visible index keys without loading their native value-log payloads.
+    pub fn scan_keys_bounded(
+        &self,
+        table: &str,
+        start: &[u8],
+        budget: &mut crate::ReadBudget,
+    ) -> Result<Vec<Vec<u8>>> {
+        let rows = match &self.0 {
+            Backend::Memory(d) => d.scan_range_bounded(table, start, None, None, budget),
+            Backend::Native(d) => d.scan_index_range(table, start, budget),
+            Backend::NativeSnapshot(s) => s.scan_index_range(table, start, budget),
+        }?;
+        Ok(rows.into_iter().map(|row| row.key).collect())
+    }
     pub fn apply(&mut self, writes: impl IntoIterator<Item = Write>) -> Result<()> {
         match &mut self.0 {
             Backend::Memory(d) => d.apply(writes),

@@ -439,3 +439,170 @@ fn pushed_public_transactions_use_final_batch_tip_and_can_be_served_with_ledger_
     }
     assert!(count > 0);
 }
+
+#[test]
+fn farmer_rpc_reads_mixed_reward_rows_and_compaction_preserves_rollback() {
+    use mmx_db::{Store, Write};
+    use mmx_execution::chain::{forks::ForkChain, public as index};
+
+    let directory = tempfile::tempdir().unwrap();
+    let (node, first, _) = crate::rpc::tests::fixture_at(Some(directory.path()));
+    let params = node.lock().unwrap().chain.selected().params().clone();
+    drop(node);
+
+    let farmer: [u8; 33] = first.field("proof").unwrap().seq().unwrap()[0]
+        .record()
+        .unwrap()
+        .field("farmer_key")
+        .unwrap()
+        .bytes()
+        .unwrap()
+        .try_into()
+        .unwrap();
+    let first = mmx_types::mmx::Block::decode(&first.encode().unwrap()).unwrap();
+    let mut second = first.clone();
+    second.height = 2;
+    second.hash = [42; 32].into();
+    second.reward_amount = 17;
+    second.prev = first.hash.clone();
+    let registry = mmx_types::vnx_registry().unwrap();
+    let mut archive = Store::open_native(directory.path().join("archive")).unwrap();
+    let mut ledger = Store::open_native(directory.path().join("selected")).unwrap();
+    let prefix = format!("/farmer?id={}", render::hex(&farmer));
+    let list = format!("/farmer/blocks?id={}", render::hex(&farmer));
+    let reward_address = first
+        .reward_addr
+        .as_ref()
+        .map_or([0; 32], |address| address.0);
+    let key_at = |height: u32| [farmer.as_slice(), &(!height).to_be_bytes()].concat();
+
+    // Publish a legacy hash row with the old aggregate values, then append an
+    // upgraded row. Both bodies are archived, but querying the new summary
+    // needs only their compact reward auxiliary records after compaction.
+    archive
+        .commit_batch(
+            archive.version() + 1,
+            [
+                Write::put(
+                    "fork_blocks",
+                    first.hash.0,
+                    first.encode(&registry).unwrap(),
+                ),
+                Write::put(
+                    "fork_blocks",
+                    second.hash.0,
+                    second.encode(&registry).unwrap(),
+                ),
+            ],
+        )
+        .unwrap();
+    for (block, additional) in [
+        (
+            &first,
+            vec![
+                Write::put(index::LEGACY_FARMER_BLOCKS, key_at(1), first.hash.0),
+                Write::put(
+                    index::FARMERS,
+                    farmer,
+                    [
+                        1u64.to_le_bytes().as_slice(),
+                        &u128::from(first.reward_amount).to_le_bytes(),
+                    ]
+                    .concat(),
+                ),
+                Write::put(
+                    index::FARMER_REWARDS,
+                    [farmer.as_slice(), &reward_address].concat(),
+                    u128::from(first.reward_amount).to_le_bytes(),
+                ),
+                Write::put(
+                    index::RANKING,
+                    [(!1u64).to_be_bytes().as_slice(), &farmer].concat(),
+                    1u64.to_le_bytes(),
+                ),
+            ],
+        ),
+        (
+            &second,
+            vec![Write::put(
+                index::FARMER_BLOCKS,
+                key_at(2),
+                [
+                    second.reward_amount.to_le_bytes().as_slice(),
+                    &reward_address,
+                ]
+                .concat(),
+            )],
+        ),
+    ] {
+        let state = [
+            Write::put("chain_blocks", block.hash.0, b"MMXL\x01\0\0\0"),
+            Write::put("chain_height", block.height.to_be_bytes(), block.hash.0),
+            Write::put("chain_meta", b"tip", block.hash.0),
+        ];
+        ledger
+            .commit_batch(block.height + 1, state.into_iter().chain(additional))
+            .unwrap();
+    }
+    drop((archive, ledger));
+
+    let open = || {
+        Node::from_chain(
+            ForkChain::open_native(directory.path(), params.clone()).unwrap(),
+            k256::ecdsa::SigningKey::from_slice(&[1; 32]).unwrap(),
+        )
+        .unwrap()
+    };
+    let response = |node: &Arc<Mutex<Node>>, path: &str| {
+        let reply = get(node, path);
+        assert_eq!(
+            reply.status,
+            200,
+            "{path}: {}",
+            String::from_utf8_lossy(&reply.body)
+        );
+        serde_json::from_slice::<Value>(&reply.body).unwrap()
+    };
+    let ready = |node: Node| {
+        rpc::cache::web_ready_for_test(node.rpc_cache.as_ref().unwrap());
+        Arc::new(Mutex::new(node))
+    };
+    let old = ready(open());
+    let summary = response(&old, &prefix);
+    assert_eq!(summary["block_count"], 2);
+    assert_eq!(summary["total_reward"], first.reward_amount + 17);
+    assert_eq!(
+        response(&old, &format!("{prefix}&since=2"))["total_reward"],
+        17
+    );
+    assert_eq!(response(&old, &list)[0]["height"], 2);
+    assert_eq!(response(&old, "/farmers")[0]["block_count"], 2);
+    drop(old);
+
+    let mut compacted = open();
+    compacted.compact_storage().unwrap();
+    let db = compacted.chain.selected().storage().database();
+    for table in [index::FARMERS, index::FARMER_REWARDS, index::RANKING] {
+        assert!(db.scan(table, &[], None).unwrap().is_empty());
+    }
+    let legacy = db
+        .get(index::LEGACY_FARMER_BLOCKS, &key_at(1), None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        index::decode_farmer_reward(&legacy).unwrap(),
+        (first.reward_amount, reward_address)
+    );
+    drop(compacted);
+
+    let reopened = ready(open());
+    assert_eq!(response(&reopened, &prefix), summary);
+    reopened.lock().unwrap().rollback_to(1).unwrap();
+    drop(reopened);
+    let rolled_back = ready(open());
+    assert_eq!(
+        response(&rolled_back, &prefix)["total_reward"],
+        first.reward_amount
+    );
+    assert_eq!(response(&rolled_back, "/farmers")[0]["block_count"], 1);
+}

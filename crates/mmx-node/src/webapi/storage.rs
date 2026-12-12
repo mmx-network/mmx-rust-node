@@ -316,7 +316,7 @@ impl View {
         let offset = match table {
             index::TRANSACTIONS | index::TRADES => Some(0),
             index::CONTRACTS | index::EXECUTIONS => Some(32),
-            index::FARMER_BLOCKS => Some(33),
+            index::FARMER_BLOCKS | index::LEGACY_FARMER_BLOCKS => Some(33),
             _ => None,
         };
         let result = if let Some(offset) = offset {
@@ -336,23 +336,13 @@ impl View {
         Ok(result)
     }
     pub fn index_complete(&self) -> Result<bool> {
-        use mmx_execution::chain::public as index;
-        let db = self.storage.database();
-        let Some(start) = db.get(index::META, index::START, None)? else {
-            return Ok(false);
-        };
-        let Some(cursor) = db.get(index::META, index::CURSOR, None)? else {
-            return Ok(false);
-        };
-        Ok(u32::from_be_bytes(
-            cursor
-                .try_into()
-                .map_err(|_| error("invalid public index cursor"))?,
-        ) >= u32::from_be_bytes(
-            start
-                .try_into()
-                .map_err(|_| error("invalid public index start"))?,
-        ))
+        Ok(mmx_execution::chain::public::index_complete(
+            self.storage.database(),
+            None,
+        )?)
+    }
+    pub fn earliest_height(&self) -> u32 {
+        self.floor
     }
     pub fn require_index(&self) -> Result<()> {
         if !self.index_complete()? {

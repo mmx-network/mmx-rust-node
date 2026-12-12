@@ -107,6 +107,25 @@ impl Native {
         max: Option<u32>,
         budget: &mut ReadBudget,
     ) -> Result<Vec<Row>> {
+        self.scan_range_bounded_impl(table, start, end, max, budget, true)
+    }
+    pub(crate) fn scan_index_range(
+        &self,
+        table: &str,
+        start: &[u8],
+        budget: &mut ReadBudget,
+    ) -> Result<Vec<Row>> {
+        self.scan_range_bounded_impl(table, start, None, None, budget, false)
+    }
+    fn scan_range_bounded_impl(
+        &self,
+        table: &str,
+        start: &[u8],
+        end: Option<&[u8]>,
+        max: Option<u32>,
+        budget: &mut ReadBudget,
+        read_values: bool,
+    ) -> Result<Vec<Row>> {
         self.readable()?;
         self.state.check_read(max)?;
         if budget.rows == 0 || end.is_some_and(|end| Key(end.to_vec()) <= Key(start.to_vec())) {
@@ -131,6 +150,7 @@ impl Native {
                 ));
             }
             scan::merge(sources, &work, |value| match value {
+                _ if !read_values => Ok(Vec::new()),
                 Payload::Reference(reference) => self.context.value(&self.state.files, reference),
                 Payload::Inline(value) => Ok(value.to_vec()),
             })
@@ -145,6 +165,25 @@ impl Snapshot {
         end: Option<&[u8]>,
         max: Option<u32>,
         budget: &mut ReadBudget,
+    ) -> Result<Vec<Row>> {
+        self.scan_range_bounded_impl(table, start, end, max, budget, true)
+    }
+    pub(crate) fn scan_index_range(
+        &self,
+        table: &str,
+        start: &[u8],
+        budget: &mut ReadBudget,
+    ) -> Result<Vec<Row>> {
+        self.scan_range_bounded_impl(table, start, None, None, budget, false)
+    }
+    fn scan_range_bounded_impl(
+        &self,
+        table: &str,
+        start: &[u8],
+        end: Option<&[u8]>,
+        max: Option<u32>,
+        budget: &mut ReadBudget,
+        read_values: bool,
     ) -> Result<Vec<Row>> {
         self.base.check_read(max)?;
         if budget.rows == 0 || end.is_some_and(|end| Key(end.to_vec()) <= Key(start.to_vec())) {
@@ -171,6 +210,7 @@ impl Snapshot {
                 work.clone(),
             ));
             scan::merge(sources, &work, |value| match value {
+                _ if !read_values => Ok(Vec::new()),
                 Payload::Reference(reference) => self.context.value(&self.base.files, reference),
                 Payload::Inline(value) => Ok(value.to_vec()),
             })

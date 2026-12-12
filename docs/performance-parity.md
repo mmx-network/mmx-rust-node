@@ -1,5 +1,35 @@
 # C++ performance parity
 
+## Farmer indexes (2026-12-13)
+
+C++ `Node.cpp::commit` writes one row per farmer and selected height, keeps its
+ranking in memory, and removes the old suffix from that ranking on a short
+reorganization. `Node_api.cpp::get_farmed_block_summary` derives rewards from
+the per-block rows. Rust follows that design using its existing MVCC store.
+Each new row contains a fixed-width reward and reward address. The in-memory
+ranking orders by count and farmer key, and keeps the latest 256 selected
+farmer keys for short reorganizations. It rebuilds from visible index keys
+on restart or when a replacement crosses the retained ranking suffix or
+index coverage boundary. A legacy ledger can seed the rebuild from its
+existing counters. Reward summaries read the requested farmer's rows in
+bounded pages and share the normal request deadline.
+
+Upgraded nodes read legacy hash rows and compact rows together. On ledgers
+with full history, offline `--compact-storage` resolves the legacy rows
+against archived headers and drops the three derived tables as part of the
+selected store's atomic rewrite. It preserves the version of each per-block
+row. On a previously pruned ledger the rewrite retains the legacy baseline,
+which may be the only source for some older rewards. New publications write
+compact rows in both cases. Use the upgraded binary for farmer RPCs after
+upgrade or compaction.
+
+A disposable native-store fixture with 50,000 blocks across 128 farmers used
+50.1 MiB with the legacy farmer index writes and 10.1 MiB with the new writes.
+This measures just the farmer tables and their checkpoint files. The affected
+database, execution and node suites passed 325 tests. A mixed physical ledger
+fixture checks ranking, summaries, compaction, restart and rollback. Mainnet
+compaction time, cold rebuild time and public query latency remain unmeasured.
+
 ## HTTP/1 transport and public RPC (2026-12-12)
 
 The C++ node uses the VNX HTTP socket loop and shared workers. Rust now uses

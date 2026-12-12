@@ -80,6 +80,11 @@ at every historical height. New blocks omit unchanged metadata writes. Other
 tables retain their exact write versions. A restarted node obtains
 fresh VDF work from peers or uses coordinated historical synchronization.
 
+On ledgers with full history, compaction also replaces legacy farmer block
+locators with compact reward records and removes the old on-disk ranking and
+reward aggregates. Nodes with previously pruned history retain their legacy
+reward baseline. Use the upgraded node binary for farmer RPCs after upgrading.
+
 The node discovers peers from the network configuration and syncs from genesis.
 The C++ default Router config targets eight outgoing peers and requires five
 distinct authenticated sync peers; `Router.num_peers_out` and

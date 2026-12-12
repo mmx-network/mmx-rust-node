@@ -589,6 +589,39 @@ fn orphans_arrive_before_parents_reopen_and_switch_to_native_hash_winner() {
     assert_eq!(update.common_ancestor, Some(block_hash(&steps[0])));
     assert_eq!(update.applied, [block_hash(winner)]);
     verify_step(chain.selected(), winner);
+    let mut expected_farmers = std::collections::BTreeMap::<[u8; 33], u32>::new();
+    for step in [&steps[0], winner] {
+        let block = record(&step["block"]);
+        let key: [u8; 33] = block.field("proof").unwrap().seq().unwrap()[0]
+            .record()
+            .unwrap()
+            .field("farmer_key")
+            .unwrap()
+            .bytes()
+            .unwrap()
+            .try_into()
+            .unwrap();
+        *expected_farmers.entry(key).or_default() += 1;
+    }
+    let mut expected_farmers = expected_farmers.into_iter().collect::<Vec<_>>();
+    expected_farmers.sort_by_key(|(key, count)| (std::cmp::Reverse(*count), *key));
+    assert_eq!(chain.farmer_ranking(10), Some(expected_farmers.clone()));
+    let db = chain.selected().storage().database();
+    use mmx_execution::chain::public as public_index;
+    assert_eq!(
+        db.scan(public_index::FARMER_BLOCKS, &[], None)
+            .unwrap()
+            .len(),
+        2
+    );
+    for table in [
+        public_index::FARMERS,
+        public_index::FARMER_REWARDS,
+        public_index::RANKING,
+    ] {
+        assert!(db.scan(table, &[], None).unwrap().is_empty());
+    }
+
     assert!(chain
         .selected()
         .block(&block_hash(loser))
@@ -623,6 +656,7 @@ fn orphans_arrive_before_parents_reopen_and_switch_to_native_hash_winner() {
     drop(chain);
     let mut chain = ForkChain::open(dir.path(), p.clone()).unwrap();
     verify_step(chain.selected(), winner);
+    assert_eq!(chain.farmer_ranking(10), Some(expected_farmers));
     assert!(chain.update(root, None).unwrap().applied.is_empty());
     assert!(chain.update(block_hash(loser), None).is_err());
     drop(chain);

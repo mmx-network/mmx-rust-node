@@ -12,12 +12,56 @@ pub const CONTRACTS: &str = "chain_public_contracts";
 pub const EXECUTIONS: &str = "chain_public_executions";
 pub const TRADES: &str = "chain_public_trades";
 pub const FARMERS: &str = "chain_public_farmers";
-pub const FARMER_BLOCKS: &str = "chain_public_farmer_blocks";
+pub const FARMER_BLOCKS: &str = "farmer_blocks";
+pub const LEGACY_FARMER_BLOCKS: &str = "chain_public_farmer_blocks";
 pub const FARMER_REWARDS: &str = "chain_public_farmer_rewards";
 pub const RANKING: &str = "chain_public_ranking";
 pub const START: &[u8] = b"start";
 pub const ADDRESS_COUNT: &[u8] = b"address_count";
 pub const CURSOR: &[u8] = b"cursor";
+
+pub(super) fn farmer_key(block: &Record) -> ChainResult<[u8; 33]> {
+    Ok(block
+        .field("proof")?
+        .seq()?
+        .first()
+        .map(|proof| bytes::<33>(proof.record()?.field("farmer_key")?))
+        .transpose()?
+        .unwrap_or([0; 33]))
+}
+pub(super) fn encode_farmer_reward(reward: u64, address: [u8; 32]) -> [u8; 40] {
+    let mut out = [0; 40];
+    out[..8].copy_from_slice(&reward.to_le_bytes());
+    out[8..].copy_from_slice(&address);
+    out
+}
+pub fn decode_farmer_reward(value: &[u8]) -> ChainResult<(u64, [u8; 32])> {
+    let value: &[u8; 40] = value.try_into().map_err(|_| invalid("farmer reward row"))?;
+    Ok((
+        u64::from_le_bytes(value[..8].try_into().unwrap()),
+        value[8..].try_into().unwrap(),
+    ))
+}
+pub fn farmer_block_key(key: &[u8]) -> ChainResult<([u8; 33], u32)> {
+    let key: &[u8; 37] = key.try_into().map_err(|_| invalid("farmer block key"))?;
+    Ok((
+        key[..33].try_into().unwrap(),
+        !u32::from_be_bytes(key[33..].try_into().unwrap()),
+    ))
+}
+pub fn index_complete(db: &mmx_db::Store, at: Option<u32>) -> ChainResult<bool> {
+    let read = |key| -> ChainResult<Option<u32>> {
+        db.get(META, key, at)?
+            .map(|value| {
+                value
+                    .try_into()
+                    .map(u32::from_be_bytes)
+                    .map_err(|_| invalid("public index height"))
+            })
+            .transpose()
+    };
+    Ok(matches!((read(START)?, read(CURSOR)?), (Some(start), Some(cursor)) if cursor >= start))
+}
 
 fn value(name: &str, fields: impl IntoIterator<Item = (&'static str, Value)>) -> Record {
     Record {
@@ -31,22 +75,12 @@ fn ordinal(height: u32, counter: u32) -> Vec<u8> {
 struct Builder<'a> {
     chain: &'a ChainState,
     writes: Vec<Write>,
-    farmers: BTreeMap<Vec<u8>, (u64, u128)>,
-    rewards: BTreeMap<Vec<u8>, u128>,
 }
 impl Builder<'_> {
     fn block(&mut self, block: &Record) -> ChainResult<()> {
         let height = uint(block, "height")? as u32;
-        let block_id = bytes::<32>(block.field("hash")?)?;
         if height > 0 {
-            let farmer = block
-                .field("proof")?
-                .seq()?
-                .first()
-                .map(|v| v.record()?.field("farmer_key")?.bytes())
-                .transpose()?
-                .unwrap_or(&[0; 33])
-                .to_vec();
+            let farmer = farmer_key(block)?;
             let reward = uint(block, "reward_amount")?;
             let address = block
                 .field("reward_addr")?
@@ -55,14 +89,11 @@ impl Builder<'_> {
                 .transpose()?
                 .unwrap_or([0; 32]);
             let key = [farmer.as_slice(), &(!height).to_be_bytes()].concat();
-            self.writes.push(Write::put(FARMER_BLOCKS, key, block_id));
-            let stats = self.farmers.entry(farmer.clone()).or_default();
-            stats.0 += 1;
-            stats.1 += u128::from(reward);
-            *self
-                .rewards
-                .entry([farmer.as_slice(), address.as_slice()].concat())
-                .or_default() += u128::from(reward);
+            self.writes.push(Write::put(
+                FARMER_BLOCKS,
+                key,
+                encode_farmer_reward(reward, address),
+            ));
         }
         let mut counter = 0u32;
         for (index, tx) in block.field("tx_list")?.seq()?.iter().enumerate() {
@@ -209,8 +240,6 @@ pub(super) fn writes(
     let mut builder = Builder {
         chain,
         writes: vec![Write::put(META, START, start.to_be_bytes())],
-        farmers: BTreeMap::new(),
-        rewards: BTreeMap::new(),
     };
     // Upgrade work is bounded per publication. Cursor and derived rows share
     // the ledger commit, including when a fork replaces that publication.
@@ -236,60 +265,6 @@ pub(super) fn writes(
     builder
         .writes
         .push(Write::put(META, CURSOR, next.to_be_bytes()));
-    for (key, (count, reward)) in builder.farmers {
-        let previous = db.get(FARMERS, &key, None)?;
-        let (old_count, old_reward) = if let Some(value) = previous {
-            if value.len() != 24 {
-                return Err(invalid("farmer counter length"));
-            }
-            (
-                u64::from_le_bytes(value[..8].try_into().unwrap()),
-                u128::from_le_bytes(value[8..].try_into().unwrap()),
-            )
-        } else {
-            (0, 0)
-        };
-        let count = old_count
-            .checked_add(count)
-            .ok_or_else(|| invalid("farmer count overflow"))?;
-        let total = old_reward
-            .checked_add(reward)
-            .ok_or_else(|| invalid("farmer reward overflow"))?;
-        if old_count > 0 {
-            builder.writes.push(Write::delete(
-                RANKING,
-                [(!old_count).to_be_bytes().as_slice(), &key].concat(),
-            ));
-        }
-        builder.writes.push(Write::put(
-            FARMERS,
-            key.as_slice(),
-            [count.to_le_bytes().as_slice(), &total.to_le_bytes()].concat(),
-        ));
-        builder.writes.push(Write::put(
-            RANKING,
-            [(!count).to_be_bytes().as_slice(), &key].concat(),
-            count.to_le_bytes(),
-        ));
-    }
-    for (key, reward) in builder.rewards {
-        let old = db
-            .get(FARMER_REWARDS, &key, None)?
-            .map(|v| {
-                v.try_into()
-                    .map(u128::from_le_bytes)
-                    .map_err(|_| invalid("farmer reward length"))
-            })
-            .transpose()?
-            .unwrap_or(0);
-        builder.writes.push(Write::put(
-            FARMER_REWARDS,
-            key,
-            old.checked_add(reward)
-                .ok_or_else(|| invalid("farmer reward overflow"))?
-                .to_le_bytes(),
-        ));
-    }
     builder.writes.extend(address_count(chain, batch)?);
     // Start/cursor/count often stay unchanged for millions of blocks, and
     // completed address migration has no cursor/partial rows left to delete.
