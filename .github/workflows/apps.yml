@@ -1,4 +1,4 @@
-name: Web apps image
+name: Web apps
 on:
   workflow_dispatch:
   push:
@@ -6,6 +6,9 @@ on:
       - 'Dockerfile'
       - '.dockerignore'
       - 'compose.yaml'
+      - 'flake.nix'
+      - 'flake.lock'
+      - 'nix/apps*.nix'
       - 'deploy/apps/**'
       - 'apps/wallet/**'
       - 'apps/explorer/**'
@@ -22,6 +25,9 @@ on:
       - 'Dockerfile'
       - '.dockerignore'
       - 'compose.yaml'
+      - 'flake.nix'
+      - 'flake.lock'
+      - 'nix/apps*.nix'
       - 'deploy/apps/**'
       - 'apps/wallet/**'
       - 'apps/explorer/**'
@@ -39,6 +45,21 @@ concurrency:
   group: mmx-apps-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  nixos:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: cachix/install-nix-action@v31
+        with:
+          extra_nix_config: |
+            max-jobs = 1
+            cores = 2
+      - name: Build GhostRack system and check default/custom origins
+        run: |
+          nice -n 19 ionice -c 3 nix build --no-link -L \
+            .#nixosConfigurations.apps.config.system.build.toplevel \
+            .#checks.x86_64-linux.apps-custom
   image:
     runs-on: ubuntu-24.04
     timeout-minutes: 45

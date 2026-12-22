@@ -1,5 +1,8 @@
 # MMX apps Docker image
 
+For native NixOS builds and automatic GhostRack deployments, use the
+[`apps` NixOS profile](web-apps-nixos.md). Docker remains an alternative origin.
+
 `mmx-apps` builds and serves the MMX website, new web wallet and explorer. One
 HAProxy frontend enforces shared connection/request limits, then nginx serves
 all three sites through a private Unix socket, selected by the request's

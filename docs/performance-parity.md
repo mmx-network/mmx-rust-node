@@ -1467,6 +1467,37 @@ chunked uploads, and service-pair shutdown. The tests use only disposable ports
 and synthetic identities, with no ledger/plot reads. They establish admission
 and deadline behavior, not throughput or RSS parity under 4096 active downloads.
 
+### NixOS static origin
+
+The `apps` GhostRack profile builds all three frontends and the production
+wallet WASM directly with Nix, using the existing WASM build script and locked
+Cargo/npm dependencies. It reuses the image's HAProxy and NGINX templates,
+generated security policies, hashed asset handling and build-time gzip sidecars.
+Reference paths read first: C++ `src/mmx_node.cpp`,
+`vnx-addons/src/FileServer.cpp::{http_request_async,http_request_chunk_async,http_request_boilerplate}`,
+`vnx-addons/src/HttpServer.cpp` (compression and immediate write handling), and
+`scripts/systemd/rpc-front/README.md` (admission and trusted-address boundaries).
+
+The HTTP workers retain concurrent nonblocking delivery, sendfile, positional
+range responses, immediate host/path/method rejection, bounded admission and
+shared request counters. NixOS replaces the image supervisor with two systemd
+services running as `mmx-apps`, each restarted on failure, with 32,768 file
+descriptors and a shared private runtime socket. Static files are read-only in
+the Nix store. Configuration uses NixOS options instead of container environment
+variables. NGINX uses the Nix mailcap MIME table; TLS remains at the gateway.
+No node, ledger, plots or application data cache is added.
+
+Build-time `system.checks` gates each generation on real HTTP requests using
+the built native binaries, generated policies and production files. The checks
+reuse the existing content and admission suites and cover default/custom hosts,
+port and RPC origin, SDK/popup policies, cache errors and conditional responses,
+gzip via a proxy, exact wallet WASM/range delivery, and NGINX process restart.
+They move listeners/runtime paths into a disposable loopback fixture. These
+checks do not boot a guest, exercise systemd restart/sandbox behavior, or verify
+live GhostRack gateway routing, trusted-peer CIDRs, DNS, TLS or CDN caching.
+NixOS/C++ cold-file latency, throughput and RSS remain unmeasured. Old hashed
+assets still need retention outside the generation for older open sessions.
+
 ## Review fixes, 2026-10-25
 
 Native source inspected: `Node.cpp::{add_block,add_transaction,write_block}`,

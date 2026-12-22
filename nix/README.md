@@ -1,4 +1,4 @@
-# MMX Rust node on NixOS
+# MMX on NixOS
 
 The flake builds the Rust node and its companion binaries in Cargo release mode
 for x86-64 Linux. The deploy commands below build the current Rust source on
@@ -6,19 +6,26 @@ for x86-64 Linux. The deploy commands below build the current Rust source on
 data. Keep the VNX input and the `vendor/vnx-rust` submodule revision in sync
 when updating the dependency.
 
+The `apps` profile builds the website, browser wallet and explorer separately
+from the node, with production wallet WASM and pinned npm dependencies.
+
 | Profile | Services |
 | --- | --- |
 | `private` | The Rust node with its default settings. HTTP and VNX RPC stay on loopback. |
 | `public-rpc` | Mainnet REST on plain HTTP port 80 via NGINX, with 200 concurrent HTTP connections. Outbound peers only. |
 | `public-seed` | Mainnet TCP 11337, with an inbound admission limit of 500 peer connections, including outbound and pending sockets. |
+| `apps` | Website, web wallet and explorer on HTTP port 80, selected by hostname. No node or database. |
 
-The public profiles run the node without wallet, farming, or timelord services.
+The public node profiles run without wallet, farming, or timelord services.
 The node and public RPC NGINX services have a soft and hard open-file limit
 of 65,536.
 
 ## GhostRack
 
 ```bash
+ghost nixos deploy "$INSTANCE" \
+  --flake-ref 'github:mmx-network/mmx-rust-node/main#apps'
+
 ghost nixos deploy "$INSTANCE" \
   --flake-ref 'github:mmx-network/mmx-rust-node/main#public-rpc'
 
@@ -33,6 +40,11 @@ these under `/wapi/` on the node's loopback HTTP listener. Requests return HTTP
 
 For `public-seed`, make TCP 11337 reachable on the instance's public IP.
 Peers connect directly on that port.
+
+For `apps`, route `mmx.network`, `www.mmx.network`, `wallet.mmx.network`, and
+`explore.mmx.network` through the HTTPS gateway to guest port 80, preserving
+the hostname. See [web apps on NixOS](../docs/web-apps-nixos.md) for automatic
+branch-following deployments, trusted proxy settings, build checks and rollback.
 
 ## Standalone
 

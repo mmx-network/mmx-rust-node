@@ -190,10 +190,12 @@ activity, and talks directly to the public WebAPI without a local ledger.
 The public website in [`apps/website`](apps/website/README.md) uses the new wallet's visual
 style and links to the browser wallet at `https://wallet.mmx.network`.
 To build and serve the website and both web apps behind a CDN, use the
-[`mmx-apps` Docker image](docs/web-apps-docker.md). One HTTP origin routes
+[`apps` NixOS profile](docs/web-apps-nixos.md) for GhostRack, including automatic
+deployments from `main`, or the [`mmx-apps` Docker image](docs/web-apps-docker.md).
+One HTTP origin routes
 `mmx.network`, `www.mmx.network`, `wallet.mmx.network` and `explore.mmx.network`
-by hostname; set `HTTP_PORT` with Compose to use a port from the host's assigned
-slice.
+by hostname. NixOS listens on guest port 80 behind the HTTPS gateway; with
+Compose, set `HTTP_PORT` to use a port from the host's assigned slice.
 
 For farming, restart the node with the private farmer endpoint configured:
 
