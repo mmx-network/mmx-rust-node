@@ -3,6 +3,8 @@
   stdenvNoCC,
   rustPlatform,
   buildNpmPackage,
+  fetchNpmDeps,
+  prefetch-npm-deps,
   nodejs_24,
   wasm-bindgen-cli_0_2_127,
   lld,
@@ -64,31 +66,44 @@ let
   };
   frontend =
     name:
-    buildNpmPackage {
-      pname = "mmx-${name}-web";
-      version = (lib.importJSON (../apps + "/${name}/package.json")).version;
-      inherit src;
-      nodejs = nodejs_24;
-      sourceRoot = "source/apps/${name}";
-      npmDepsHash = npmHashes.${name};
-      npmBuildScript = if name == "wallet" then "build:web" else "build";
-      env = {
-        VITE_RPC_URL = rpcUrl;
-        GOMAXPROCS = "2";
-        UV_THREADPOOL_SIZE = "2";
-        PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD = "1";
+    (buildNpmPackage.override {
+      fetchNpmDeps = fetchNpmDeps.override {
+        # isahc treats HTTP/2 stream errors as permanent, bypassing retries.
+        # Limit only registry fetching to HTTP/1.1; keep the pinned cache format.
+        prefetch-npm-deps = prefetch-npm-deps.overrideAttrs (old: {
+          postPatch = (old.postPatch or "") + ''
+            substituteInPlace src/util.rs \
+              --replace-fail 'Request::get(url.as_str()).redirect_policy' \
+                'Request::get(url.as_str()).version_negotiation(isahc::config::VersionNegotiation::http11()).redirect_policy'
+          '';
+        });
       };
-      preBuild = lib.optionalString (name == "wallet") ''
-        mkdir -p src/backend/web/pkg
-        cp -r ${walletWasm}/. src/backend/web/pkg/
-      '';
-      installPhase = ''
-        runHook preInstall
-        mkdir -p "$out"
-        cp -r dist/${lib.optionalString (name == "wallet") "web/"}. "$out/"
-        runHook postInstall
-      '';
-    };
+    })
+      {
+        pname = "mmx-${name}-web";
+        version = (lib.importJSON (../apps + "/${name}/package.json")).version;
+        inherit src;
+        nodejs = nodejs_24;
+        sourceRoot = "source/apps/${name}";
+        npmDepsHash = npmHashes.${name};
+        npmBuildScript = if name == "wallet" then "build:web" else "build";
+        env = {
+          VITE_RPC_URL = rpcUrl;
+          GOMAXPROCS = "2";
+          UV_THREADPOOL_SIZE = "2";
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD = "1";
+        };
+        preBuild = lib.optionalString (name == "wallet") ''
+          mkdir -p src/backend/web/pkg
+          cp -r ${walletWasm}/. src/backend/web/pkg/
+        '';
+        installPhase = ''
+          runHook preInstall
+          mkdir -p "$out"
+          cp -r dist/${lib.optionalString (name == "wallet") "web/"}. "$out/"
+          runHook postInstall
+        '';
+      };
   sites = lib.genAttrs [ "wallet" "explorer" "website" ] frontend;
 in
 stdenvNoCC.mkDerivation {

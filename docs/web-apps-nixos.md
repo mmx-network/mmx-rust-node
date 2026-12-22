@@ -127,6 +127,11 @@ When changing an app's `package-lock.json`, update its `npmHashes` entry in
 replace it with the `got: sha256-...` value reported by Nix's hash mismatch.
 The dependency hash deliberately rejects lockfile changes until it is updated.
 
+The pinned npm fetcher uses HTTP/1.1 for dependency downloads to avoid HTTP/2
+framing failures that it does not retry. HTTPS, the pinned cache format and
+dependency hashes remain unchanged. This setting affects builds only, not
+browser or gateway connections.
+
 NGINX and HAProxy run as `mmx-apps` under separate systemd services with restart
 on failure, read-only system protection and a shared private `/run/mmx-apps`
 socket. Only HAProxy can bind privileged ports. Both have a 32,768-descriptor

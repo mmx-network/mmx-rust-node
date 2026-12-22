@@ -1487,6 +1487,11 @@ the Nix store. Configuration uses NixOS options instead of container environment
 variables. NGINX uses the Nix mailcap MIME table; TLS remains at the gateway.
 No node, ledger, plots or application data cache is added.
 
+The pinned npm dependency fetcher forces HTTP/1.1 for build-time downloads:
+its HTTP client treats HTTP/2 framing errors as permanent and bypasses retries.
+HTTPS, fetch concurrency, cache format and fixed-output hashes are unchanged.
+This workaround does not change the static origin's HTTP configuration.
+
 Build-time `system.checks` gates each generation on real HTTP requests using
 the built native binaries, generated policies and production files. The checks
 reuse the existing content and admission suites and cover default/custom hosts,
