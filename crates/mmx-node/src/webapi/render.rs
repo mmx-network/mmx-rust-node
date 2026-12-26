@@ -163,7 +163,9 @@ impl Context {
         let short = ty.rsplit('.').next().unwrap_or(ty);
         match short {
             "addr_t" => return Ok(json!(mmx_vm::address::encode(&address(value)?))),
-            "hash_t" | "pubkey_t" | "signature_t" => return Ok(json!(hex(&bytes(value)?))),
+            "hash_t" | "pubkey_t" | "signature_t" | "Buffer" => {
+                return Ok(json!(hex(&bytes(value)?)))
+            }
             "uint128" | "uint128_t" => return Ok(json!(uint(value)?.to_string())),
             _ => (),
         }
@@ -357,7 +359,7 @@ pub(super) fn native(value: &Value, ty: &str, depth: usize) -> Result<Value> {
     if let Some(text) = value.as_str() {
         match short {
             "addr_t" => return Ok(json!(mmx_vm::address::decode(text.as_bytes())?.to_vec())),
-            "hash_t" | "pubkey_t" | "signature_t" => {
+            "hash_t" | "pubkey_t" | "signature_t" | "Buffer" => {
                 return Ok(json!(vnx::util::from_hex_string(text)?))
             }
             "uint128" | "uint128_t" => {

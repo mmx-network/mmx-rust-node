@@ -17,6 +17,7 @@ import { refreshNow, trackPending } from '../state/session';
 import { customPending } from './pending';
 import {
   CHANNEL,
+  MAX_ENVELOPE,
   boundedJson,
   ConnectionError,
   object,
@@ -192,7 +193,7 @@ export function startWalletHost({kind='wallet'}: {kind?: 'wallet'|'approval'} = 
   }
   channel.onmessage = (event) => {
     const m: unknown = event.data;
-    if (!object(m) || !boundedJson(m, 72_000)) return;
+    if (!object(m) || !boundedJson(m, MAX_ENVELOPE)) return;
     if (m.type === 'discover' && token(m.bridge)) {
       offer(m.bridge);
       return;

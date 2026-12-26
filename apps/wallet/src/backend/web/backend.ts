@@ -916,7 +916,7 @@ export class WebBackend implements Backend {
       maxFee: maxFee.toString(), expires: reservation.expires, height: chain.height, decimals: chain.params.decimals,
       transaction: review, currencies: [...chain.currencies].filter(([contract]) => used.has(contract)).map(([contract, c]) => ({ contract, ...c })),
     };
-    if (!boundedJson(result, 65_536)) fail('invalid_argument');
+    if (!boundedJson(result)) fail('invalid_argument');
     this.prepared.set(txid, { walletId, txJson, createdAt: this.now(), reservation, vault, websiteOrigin: site });
     return result;
   }

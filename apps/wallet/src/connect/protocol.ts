@@ -6,7 +6,9 @@ export const PROTOCOL = 'mmx-wallet';
 export const VERSION = 2;
 export const CHANNEL = 'mmx-wallet-connect/v2';
 export const REQUEST_TIMEOUT = 120_000;
-export const MAX_JSON = 65_536;
+export const MAX_JSON = 256 * 1024;
+// Reserve room for channel IDs and request metadata around a transaction.
+export const MAX_ENVELOPE = MAX_JSON + 4096;
 export interface Account {
   walletId: string;
   address: string;
@@ -94,7 +96,7 @@ export function envelope(v: unknown, channel: string): v is Envelope {
     v.version === VERSION &&
     v.channel === channel &&
     typeof v.type === 'string' &&
-    boundedJson(v, MAX_JSON + 4096)
+    boundedJson(v, MAX_ENVELOPE)
   );
 }
 export function transactionRequest(v: unknown): v is TransactionRequest {

@@ -55,9 +55,12 @@ describe('website permissions and message bounds', () => {
       new Date(),
       { bad: undefined },
       Array(5000).fill(1),
-      'ü'.repeat(32769),
+      'ü'.repeat(128 * 1024),
     ])
       expect(boundedJson(v)).toBe(false);
+    // Two JSON quotes plus two UTF-8 bytes per character.
+    expect(boundedJson('ü'.repeat(128 * 1024 - 1))).toBe(true);
+    expect(boundedJson('ü'.repeat(128 * 1024 - 1) + 'a')).toBe(false);
     let deep: unknown = 0;
     for (let i = 0; i < 34; i++) deep = [deep];
     expect(boundedJson(deep)).toBe(false);
@@ -182,6 +185,22 @@ describe('short-lived popup SDK', () => {
     c.disconnect();
     expect(listeners.get('pagehide')?.size).toBe(0);
   });
+  it('accepts WebData up to the UTF-8 request limit and rejects an extra byte', async () => {
+    const c = await connected();
+    const transaction = { deploy: { __type: 'mmx.contract.WebData', mime_type: 'image/svg+xml', payload: '' } };
+    const overhead = JSON.stringify({ transaction, network: 'testnet' }).length;
+    transaction.deploy.payload = 'AB'.repeat(Math.floor((256 * 1024 - overhead) / 2));
+    transaction.deploy.mime_type += 'x'.repeat(overhead % 2);
+    expect(transactionRequest({ network: 'testnet', transaction })).toBe(true);
+    const sent = c.sendTransaction(transaction);
+    const h = hello();
+    expect(h.params).toEqual({ network: 'testnet', transaction });
+    receive({ type: 'result', id: h.id, result: { txid: 'A'.repeat(64) } });
+    await sent;
+    transaction.deploy.mime_type += 'x';
+    await expect(c.sendTransaction(transaction)).rejects.toMatchObject({ code: 'invalid_request' });
+    c.disconnect();
+  });
   it('opens one fresh popup for each transaction and survives approval/rejection closes', async () => {
     const c = await connected();
     const connectionPopup = popup;
@@ -226,7 +245,7 @@ describe('short-lived popup SDK', () => {
     const c = await pending;
     const loop: Record<string, unknown> = {};
     loop.self = loop;
-    for (const tx of [loop, { args: [NaN] }, { value: 2 ** 53 }, { payload: 'x'.repeat(65537) }])
+    for (const tx of [loop, { args: [NaN] }, { value: 2 ** 53 }, { payload: 'x'.repeat(256 * 1024 + 1) }])
       await expect(c.sendTransaction(tx)).rejects.toMatchObject({ code: 'invalid_request' });
     expect(open).toHaveBeenCalledTimes(1);
     c.disconnect();

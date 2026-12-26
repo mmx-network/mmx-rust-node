@@ -6,7 +6,7 @@ use mmx_types::{mmx, VnxType};
 use mmx_wallet::{public_json, Address};
 use serde_json::{json, Value};
 
-const MAX_BYTES: usize = 65_536;
+const MAX_BYTES: usize = 256 * 1024;
 fn invalid<T>(_: T) -> Code {
     api::INVALID_ARGUMENT
 }
@@ -358,7 +358,49 @@ mod tests {
         ] {
             assert!(inspect(&bad.to_string()).is_err(), "{bad}");
         }
-        assert!(inspect(&" ".repeat(MAX_BYTES + 1)).is_err());
+    }
+    #[test]
+    fn custom_json_limit_counts_utf8_bytes_before_hex_decoding() {
+        let mut text = format!("\"{}\"", "ü".repeat(128 * 1024 - 1));
+        assert_eq!(text.len(), 256 * 1024);
+        assert!(parse(&text).is_ok());
+        text.push(' ');
+        assert!(parse(&text).is_err());
+        assert!(parse(&json!(vec![0; 4096]).to_string()).is_err());
+    }
+    #[test]
+    fn webdata_hex_preserves_wire_bytes_and_signs_large_payloads() {
+        let mut tx = json!({"deploy":{
+            "__type":"mmx.contract.WebData", "version":0, "mime_type":"application/octet-stream",
+            "payload":[0, 171, 255]
+        }});
+        let wire = template(&tx.to_string()).unwrap().encode().unwrap();
+        tx["deploy"]["payload"] = json!("00abFF");
+        assert_eq!(template(&tx.to_string()).unwrap().encode().unwrap(), wire);
+        for invalid in ["abc", "zz"] {
+            tx["deploy"]["payload"] = json!(invalid);
+            assert!(inspect(&tx.to_string()).is_err());
+        }
+
+        let w = wallet();
+        let balances = json!([{
+            "address":w.addresses()[0], "contract":Address::default().to_string(), "amount":"1000000000000"
+        }]);
+        let hex = "00ABFF".repeat(32 * 1024);
+        tx["deploy"]["payload"] = json!(hex);
+        let signed = w
+            .complete_custom(
+                &tx.to_string(),
+                &balances.to_string(),
+                &chain(),
+                5_050_000,
+                1,
+                1_000_000,
+            )
+            .unwrap();
+        verify_json(&signed, &chain()).unwrap();
+        let signed: Value = serde_json::from_str(&signed).unwrap();
+        assert_eq!(signed["deploy"]["payload"].as_str(), Some(hex.as_str()));
     }
     #[test]
     fn refuses_foreign_inputs_wrong_network_and_unfunded_maximum_fee() {

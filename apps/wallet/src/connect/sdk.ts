@@ -26,6 +26,8 @@ export class WalletError extends Error {
   }
 }
 const VERSION = 2;
+// Standalone SDK, kept in sync with MAX_JSON in protocol.ts.
+const MAX_JSON = 256 * 1024;
 let popupInUse = false;
 function random(): string {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
@@ -236,7 +238,7 @@ export function connect(options: ConnectOptions = {}): Promise<WalletConnection>
         try {
           if (!record(transaction) || !json(transaction) || !json(opts)) throw new Error();
           const text = JSON.stringify({ transaction, network: approved.network, ...opts });
-          if (new TextEncoder().encode(text).length > 65_536) throw new Error();
+          if (new TextEncoder().encode(text).length > MAX_JSON) throw new Error();
           params = JSON.parse(text) as TransactionRequest;
         } catch {
           return Promise.reject(new WalletError('invalid_request'));

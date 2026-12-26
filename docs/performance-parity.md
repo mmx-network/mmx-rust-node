@@ -2107,7 +2107,12 @@ changes revoke approvals across tabs. Ordinary stale metadata writes preserve
 current permissions. Programmatic popup focus, discovery and incoming requests
 do not refresh the signing timeout; explicit Review/Approve actions do.
 
-Work bounds: 64 KiB / depth 32 / 4,096 nodes per request, 100 supplied inputs
+The wallet and Rust WebAPI accept hex or byte arrays for declared `vnx.Buffer`
+fields and emit hex for WebData payloads. This keeps binary data to a single
+JSON value and preserves the VNX wire bytes. The wallet applies the byte and
+tree limits before decoding hex.
+
+Work bounds: 256 KiB / depth 32 / 4,096 nodes per request, 100 supplied inputs
 and outputs, 32 operations, 16 prepared transactions and 16 clients per host.
 Balance RPCs retain four-worker concurrency; signing commands are serialized
 per host. Approval refreshes balances and existing reservations before dry run

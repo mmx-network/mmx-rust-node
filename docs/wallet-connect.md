@@ -144,7 +144,12 @@ not simulated before review. After approval, a node dry run must succeed and sta
 within the approved maximum before broadcast. Submission returns `{ txid }`;
 confirmation must be followed separately.
 
-Requests are bounded to 64 KiB, depth 32 and 4,096 JSON nodes, with at most
+Use unprefixed hex for byte vectors and `vnx.Buffer` fields such as
+`mmx.contract.WebData.payload`. The wallet accepts either hex case and legacy
+byte arrays, and emits uppercase hex. Each hex string counts as one JSON value.
+Allow two characters per binary byte plus space for metadata and signatures.
+
+Requests are bounded to 256 KiB (262,144 UTF-8 bytes), depth 32 and 4,096 JSON nodes, with at most
 100 supplied inputs, 100 outputs and 32 operations. Only one transaction can be
 pending per popup. Signing commands are serialized per signing tab. Before
 broadcast, the wallet refreshes balances and subtracts pending reservations so

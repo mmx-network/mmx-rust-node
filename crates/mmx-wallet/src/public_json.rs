@@ -61,7 +61,7 @@ fn convert(value: &Value, ty: &str, public: bool, depth: usize) -> Result<Value>
                 Ok(value.clone())
             }
         }
-        "hash_t" | "pubkey_t" | "signature_t" => {
+        "hash_t" | "pubkey_t" | "signature_t" | "Buffer" => {
             return if public {
                 Ok(json!(hex::encode_upper(bytes(value)?)))
             } else if let Some(text) = value.as_str() {

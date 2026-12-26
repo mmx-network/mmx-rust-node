@@ -1,6 +1,6 @@
 import type { UnlockRequest } from '../backend/types';
 import { sealUnlock } from './unlock';
-import { CHANNEL, REQUEST_TIMEOUT, ConnectionError, boundedJson, object, randomToken, token, type Offer } from './protocol';
+import { CHANNEL, MAX_ENVELOPE, REQUEST_TIMEOUT, ConnectionError, boundedJson, object, randomToken, token, type Offer } from './protocol';
 
 /** The connection page's private channel to wallet tabs. Its bridge ID is never
  * given to the website; no plaintext unlock credentials are carried on this protocol. */
@@ -18,7 +18,7 @@ export class WalletClient {
   onRevoked: (code: string) => void = () => undefined;
   constructor() {
     this.channel.onmessage = ({ data: m }) => {
-      if (!object(m) || !token(m.host) || !boundedJson(m, 72_000) || (m.bridge !== undefined && m.bridge !== this.id)) return;
+      if (!object(m) || !token(m.host) || !boundedJson(m, MAX_ENVELOPE) || (m.bridge !== undefined && m.bridge !== this.id)) return;
       if (m.type === 'offer' && Array.isArray(m.wallets) && Number.isSafeInteger(m.lock) && Number(m.lock)>=0) {
         const rows: Offer[] = [];
         for (const w of m.wallets.slice(0, 100))

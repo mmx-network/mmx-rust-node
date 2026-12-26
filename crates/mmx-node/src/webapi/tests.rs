@@ -88,6 +88,24 @@ fn declared_aliases_round_trip_public_transaction_json_without_changing_vm_argum
 }
 
 #[test]
+fn webdata_json_round_trips_hex_and_legacy_arrays() {
+    let context = Context::new(mmx_types::mmx::ChainParams::default(), 1);
+    let mut tx = json!({"deploy":{
+        "__type":"mmx.contract.WebData", "version":0, "mime_type":"application/octet-stream",
+        "payload":[0, 171, 255]
+    }});
+    let native = render::native(&tx, "mmx.Transaction", 0).unwrap();
+    let public = context.render(&native["deploy"]).unwrap();
+    assert_eq!(public["payload"], "00ABFF");
+    tx["deploy"]["payload"] = json!("00abFF");
+    assert_eq!(render::native(&tx, "mmx.Transaction", 0).unwrap(), native);
+    for invalid in ["abc", "zz"] {
+        tx["deploy"]["payload"] = json!(invalid);
+        assert!(render::native(&tx, "mmx.Transaction", 0).is_err());
+    }
+}
+
+#[test]
 fn mainnet_rest_rendering_matches_captured_cpp_responses() {
     let fixture: Value =
         serde_json::from_str(include_str!("../../tests/fixtures/webapi-mainnet.json")).unwrap();

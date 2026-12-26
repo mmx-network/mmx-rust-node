@@ -447,6 +447,24 @@ test('website message signing requires consent, binds the origin, and never broa
   expect(await rpc.broadcasts()).toEqual([]);
 });
 
+test('large hex WebData survives the popup and wallet signing tab', async ({ page, rpc, context }) => {
+  await openFundedWallet(page, a => rpc.fund({ address: a, amount: '1000000000000' }));
+  await enable(page);
+  const site = await context.newPage();
+  await connect(site);
+  const payload = '00abFF'.repeat(32 * 1024);
+  const popup = await requested(site, {
+    deploy: { __type: 'mmx.contract.WebData', version: 0, mime_type: 'application/octet-stream', payload },
+  });
+  await expect(popup.getByText('New WebData contract', { exact: true })).toBeVisible();
+  await quote(popup);
+  const fields = await popup.locator('.connection__value').allTextContents();
+  expect(fields.some(text => text === '“' + payload.toUpperCase() + '”')).toBe(true);
+  await popup.getByRole('button', { name: 'Reject', exact: true }).click();
+  await expect.poll(() => error(site)).toBe('user_rejected');
+  expect(await rpc.broadcasts()).toEqual([]);
+});
+
 test('website memo approvals distinguish hidden controls from literal escapes without changing the transaction', async ({ page, rpc, context }) => {
   await openFundedWallet(page, a => rpc.fund({ address: a, amount: '50000000' }));
   await enable(page);
