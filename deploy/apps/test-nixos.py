@@ -6,6 +6,7 @@ image's content checks so the two deployment paths enforce the same HTTP policy.
 """
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import gzip
 import importlib.util
 from pathlib import Path
@@ -23,8 +24,8 @@ spec.loader.exec_module(http)
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ["package", "nginx-config", "haproxy-config", "rpc-origin",
-                 "wallet", "explorer", "website", "website-www", "client-ip-header"]:
+    for name in ["package", "nginx-config", "rpc-origin",
+                 "wallet", "explorer", "website", "website-www"]:
         parser.add_argument(f"--{name}", required=True)
     parser.add_argument("--port", type=int, required=True)
     args = parser.parse_args()
@@ -34,17 +35,6 @@ def main():
     while unknown in {host.lower() for host in [args.wallet, args.explorer, args.website, args.website_www]}:
         unknown = "x." + unknown
 
-    # A fixture may stand in for a configured loopback proxy. Always supply a
-    # single synthetic visitor IP; untrusted listeners must ignore it. This
-    # keeps the shared content checks usable with either trust configuration.
-    request_once = http.request_once
-
-    def visitor_request(port, host, path="/", method="GET", headers=None):
-        return request_once(port, host, path, method,
-                            {args.client_ip_header: "198.18.0.1", **(headers or {})})
-
-    http.request_once = visitor_request
-
     with tempfile.TemporaryDirectory(prefix="mmx-apps-") as temp:
         root = Path(temp)
         # Reserve an ephemeral port only for the fixture. No privileged port or
@@ -53,21 +43,18 @@ def main():
             listener.bind(("127.0.0.1", 0))
             port = listener.getsockname()[1]
         nginx = root / "nginx.conf"
-        frontend = root / "haproxy.cfg"
-        nginx.write_text(Path(args.nginx_config).read_text().replace("/run/mmx-apps", temp))
-        frontend.write_text(Path(args.haproxy_config).read_text()
-                            .replace("/run/mmx-apps", temp)
-                            .replace(f":{args.port}", f":{port}"))
+        nginx.write_text(Path(args.nginx_config).read_text()
+                         .replace("/run/mmx-apps", temp)
+                         .replace(f":{args.port}", f":{port}"))
         subprocess.run(["nginx", "-t", "-e", "stderr", "-c", str(nginx)], check=True)
-        subprocess.run(["haproxy", "-c", "-f", str(frontend)], check=True)
-        processes = []
+        process = None
         with (root / "log").open("w+") as log:
             try:
-                for command in [["nginx", "-e", "stderr", "-c", str(nginx), "-g", "daemon off;"],
-                                ["haproxy", "-db", "-f", str(frontend)]]:
-                    processes.append(subprocess.Popen(command, stdout=log, stderr=log))
+                process = subprocess.Popen(
+                    ["nginx", "-e", "stderr", "-c", str(nginx), "-g", "daemon off;"],
+                    stdout=log, stderr=log)
                 for _ in range(100):
-                    assert all(p.poll() is None for p in processes), "origin exited during startup"
+                    assert process.poll() is None, "origin exited during startup"
                     try:
                         if http.request(port, unknown, "/healthz")[0] == 200:
                             break
@@ -76,6 +63,14 @@ def main():
                     time.sleep(0.05)
                 else:
                     raise AssertionError("origin did not become ready")
+
+                # GhostRack owns visitor admission. A burst forwarded from one
+                # gateway must not spend a second per-IP budget in the guest.
+                # Use request_once so 429 retries cannot hide a regression.
+                with ThreadPoolExecutor(max_workers=12) as requests:
+                    statuses = list(requests.map(
+                        lambda _: http.request_once(port, args.wallet, "/healthz")[0], range(120)))
+                assert statuses == [200] * 120, statuses
 
                 for host, wallet, website in [(args.wallet, True, False),
                                               (args.explorer, False, False),
@@ -101,16 +96,20 @@ def main():
                 assert gzip.decompress(body) == expected
                 for host in [args.explorer, args.website]:
                     assert http.request(port, host, path)[0] == 404
-                # Replacing a service process must not require rebuilding or
-                # mutating the store, or leave a stale socket that blocks it.
-                processes[0].terminate()
-                processes[0].wait(timeout=5)
-                processes[0] = subprocess.Popen(
+                # Replacing the service must not require rebuilding or mutating
+                # the store, or leave stale runtime files that block it.
+                process.terminate()
+                process.wait(timeout=5)
+                process = subprocess.Popen(
                     ["nginx", "-e", "stderr", "-c", str(nginx), "-g", "daemon off;"],
                     stdout=log, stderr=log)
                 for _ in range(100):
-                    if http.request(port, args.wallet, "/healthz")[0] == 200:
-                        break
+                    assert process.poll() is None, "origin exited during restart"
+                    try:
+                        if http.request(port, args.wallet, "/healthz")[0] == 200:
+                            break
+                    except OSError:
+                        pass
                     time.sleep(0.05)
                 else:
                     raise AssertionError("origin did not recover after NGINX restart")
@@ -120,7 +119,7 @@ def main():
                 print(log.read())
                 raise
             finally:
-                for process in reversed(processes):
+                if process is not None:
                     if process.poll() is None:
                         process.terminate()
                     process.wait(timeout=5)

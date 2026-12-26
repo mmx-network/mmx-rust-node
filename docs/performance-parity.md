@@ -1471,7 +1471,7 @@ and deadline behavior, not throughput or RSS parity under 4096 active downloads.
 
 The `apps` GhostRack profile builds all three frontends and the production
 wallet WASM directly with Nix, using the existing WASM build script and locked
-Cargo/npm dependencies. It reuses the image's HAProxy and NGINX templates,
+Cargo/npm dependencies. It reuses the image's NGINX template,
 generated security policies, hashed asset handling and build-time gzip sidecars.
 Reference paths read first: C++ `src/mmx_node.cpp`,
 `vnx-addons/src/FileServer.cpp::{http_request_async,http_request_chunk_async,http_request_boilerplate}`,
@@ -1479,13 +1479,17 @@ Reference paths read first: C++ `src/mmx_node.cpp`,
 `scripts/systemd/rpc-front/README.md` (admission and trusted-address boundaries).
 
 The HTTP workers retain concurrent nonblocking delivery, sendfile, positional
-range responses, immediate host/path/method rejection, bounded admission and
-shared request counters. NixOS replaces the image supervisor with two systemd
-services running as `mmx-apps`, each restarted on failure, with 32,768 file
-descriptors and a shared private runtime socket. Static files are read-only in
-the Nix store. Configuration uses NixOS options instead of container environment
+range responses and immediate host/path/method rejection. GhostRack owns visitor
+admission and rate limits; the guest has no HAProxy layer, per-visitor counters
+or forwarded-IP trust settings. This deliberate difference avoids grouping
+visitors under a gateway's source-IP budget. Standalone Docker admission controls
+are unchanged. NGINX listens directly on the configured HTTP port, running as
+`mmx-apps` under one restart-on-failure systemd service with 32,768 file
+descriptors and a private runtime directory. Static files are read-only in the
+Nix store. Configuration uses NixOS options instead of container environment
 variables. NGINX uses the Nix mailcap MIME table; TLS remains at the gateway.
-No node, ledger, plots or application data cache is added.
+Guest logs use the connection source; PROXY protocol is not enabled. No node,
+ledger, plots or application data cache is added.
 
 The pinned npm dependency fetcher forces HTTP/1.1 for build-time downloads:
 its HTTP client treats HTTP/2 framing errors as permanent and bypasses retries.
@@ -1494,12 +1498,18 @@ This workaround does not change the static origin's HTTP configuration.
 
 Build-time `system.checks` gates each generation on real HTTP requests using
 the built native binaries, generated policies and production files. The checks
-reuse the existing content and admission suites and cover default/custom hosts,
+reuse the existing content suite and cover default/custom hosts,
 port and RPC origin, SDK/popup policies, cache errors and conditional responses,
 gzip via a proxy, exact wallet WASM/range delivery, and NGINX process restart.
-They move listeners/runtime paths into a disposable loopback fixture. These
-checks do not boot a guest, exercise systemd restart/sandbox behavior, or verify
-live GhostRack gateway routing, trusted-peer CIDRs, DNS, TLS or CDN caching.
+A 120-request burst from one source checks that the guest does not duplicate
+gateway rate limits. The checks move listeners/runtime paths into a disposable
+loopback fixture. In the isolated before/after check, 12 concurrent clients sent
+120 health requests: the old guest returned 99 HTTP 200s and 21 HTTP 429s; the
+direct-NGINX guest returned 120 HTTP 200s with both default and custom settings.
+The complete default NixOS system and custom-host HTTP check built successfully.
+
+These checks do not boot a guest, exercise systemd restart/sandbox behavior, or
+verify live GhostRack gateway admission/routing, DNS, TLS or CDN caching.
 NixOS/C++ cold-file latency, throughput and RSS remain unmeasured. Old hashed
 assets still need retention outside the generation for older open sessions.
 

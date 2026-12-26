@@ -33,7 +33,7 @@ as its origin with the matching hostname, or a reachable guest HTTP origin as
 appropriate for that instance's networking. Do not send the old Docker port
 8080 to this profile.
 
-`GET /healthz` returns `200 ok` for any hostname, through both HAProxy and NGINX.
+`GET /healthz` returns `200 ok` for any hostname through NGINX.
 Other requests with unknown hostnames return 404. Configure gateway readiness
 against `/healthz` on port 80. Keep the existing origin available until the new
 gateway routes and all four public hostnames have been checked.
@@ -68,7 +68,7 @@ To pause, read the current rule version from `automation status`, then run
 before rolling back so the next event cannot immediately replace the rollback.
 Use `ghost nixos rollback "$INSTANCE" "$GENERATION"` for a retained generation.
 
-## Override hostnames, RPC, or trusted proxies
+## Override hostnames or RPC
 
 Import `mmx-rust-node.nixosModules.apps` into your own flake together with the
 GhostRack guest module. These options are declarative replacements for the
@@ -86,20 +86,16 @@ services.mmx-apps = {
   package = mmx-rust-node.packages.x86_64-linux.apps.override {
     rpcUrl = "https://rpc.example.org/api";
   };
-  # Use only the actual immediate gateway's source address or narrow CIDR.
-  # trustedProxyCidrs = [ "192.0.2.10/32" ];
-  # clientIpHeader = "X-Forwarded-For";
 };
 ```
 
-The default trusts **no forwarded IP headers**. Behind a gateway, visitors share
-the gateway's source-IP budget until you set its actual immediate-peer CIDR and
-the header it supplies. That header must contain one validated visitor IP, not
-an arbitrary `X-Forwarded-For` chain. Never trust all source addresses to avoid
-rate limits. The guest cannot count browser connections terminating at the
-gateway, only connections and requests reaching the guest. See the
-[origin admission policy](web-apps-docker.md#connection-and-request-limits)
-for the shared IPv4/IPv6 limits and proxy trust contract.
+GhostRack's gateway owns visitor connection and request limits. The guest runs
+NGINX directly on the configured HTTP port, with no HAProxy admission layer,
+per-visitor rate limits or forwarded-IP trust configuration. Keep the origin
+behind that gateway; standalone Docker deployments retain their own admission
+controls. NGINX logs the connection source it sees. PROXY protocol is not enabled;
+it can be added later if real visitor IPs are needed in guest logs, with the
+gateway and listener configured together.
 
 The RPC URL is compiled into the wallet and explorer and their security
 policies, so changing it rebuilds the apps. Hostname overrides change routing;
@@ -113,13 +109,13 @@ nix build --cores 2 --max-jobs 1 \
 nix build --cores 2 --max-jobs 1 .#checks.x86_64-linux.apps-custom
 ```
 
-`system.checks` runs the built NGINX and HAProxy with the generated configuration
+`system.checks` runs the built NGINX with the generated configuration
 and production files in an isolated loopback fixture before accepting a system
 build. It checks all three sites, host isolation, wallet popup/SDK policies,
 gzip delivery through a proxy, cache/error headers, exact WASM bytes and ranges,
-and recovery after restarting NGINX. The existing admission tests exercise
-connection caps, request rates, IPv6 prefixes, deadlines, and forwarded-header
-handling with the Nix binaries. CI also builds custom hostnames, port and RPC URL.
+and recovery after restarting NGINX. A concurrent request burst from one source
+checks that the guest does not apply a second visitor rate limit. CI also builds
+custom hostnames, port and RPC URL.
 These checks do not boot a guest or prove gateway, DNS, TLS, or CDN configuration.
 
 When changing an app's `package-lock.json`, update its `npmHashes` entry in
@@ -132,13 +128,13 @@ framing failures that it does not retry. HTTPS, the pinned cache format and
 dependency hashes remain unchanged. This setting affects builds only, not
 browser or gateway connections.
 
-NGINX and HAProxy run as `mmx-apps` under separate systemd services with restart
-on failure, read-only system protection and a shared private `/run/mmx-apps`
-socket. Only HAProxy can bind privileged ports. Both have a 32,768-descriptor
-limit. Inspect startup and request logs with:
+NGINX runs as `mmx-apps` under one systemd service with restart on failure,
+read-only system protection and a private `/run/mmx-apps` runtime directory.
+It has only the capability needed to bind privileged ports and a
+32,768-descriptor limit. Inspect startup and request logs with:
 
 ```sh copy Copy Log Command
-journalctl -u mmx-apps-nginx -u mmx-apps-haproxy -f
+journalctl -u mmx-apps-nginx -f
 ```
 
 Build outputs and security policies live in the immutable Nix store. Runtime

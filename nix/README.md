@@ -43,8 +43,9 @@ Peers connect directly on that port.
 
 For `apps`, route `mmx.network`, `www.mmx.network`, `wallet.mmx.network`, and
 `explore.mmx.network` through the HTTPS gateway to guest port 80, preserving
-the hostname. See [web apps on NixOS](../docs/web-apps-nixos.md) for automatic
-branch-following deployments, trusted proxy settings, build checks and rollback.
+the hostname. GhostRack owns visitor admission and rate limits; the guest runs
+NGINX directly. See [web apps on NixOS](../docs/web-apps-nixos.md) for automatic
+branch-following deployments, build checks and rollback.
 
 ## Standalone
 

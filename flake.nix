@@ -100,8 +100,6 @@
               {
                 services.mmx-apps = {
                   port = 18080;
-                  trustedProxyCidrs = [ "127.0.0.1/32" ];
-                  clientIpHeader = "X-Test-Client";
                   hosts = {
                     wallet = "wallet.test";
                     explorer = "explore.test";

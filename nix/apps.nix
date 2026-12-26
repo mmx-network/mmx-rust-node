@@ -9,9 +9,6 @@ let
   runtime = "/run/mmx-apps";
   hostname = lib.types.strMatching "[a-zA-Z0-9]([a-zA-Z0-9.-]*[a-zA-Z0-9])?";
   hosts = builtins.attrValues cfg.hosts;
-  trustedProxies = pkgs.writeText "mmx-apps-trusted-proxies" (
-    lib.concatMapStrings (cidr: "${cidr}\n") cfg.trustedProxyCidrs
-  );
   nginxConfig = pkgs.writeText "mmx-apps-nginx.conf" (
     builtins.replaceStrings
       [
@@ -20,6 +17,11 @@ let
         "\${WEBSITE_HOST}"
         "\${WEBSITE_WWW_HOST}"
         "\${NGINX_WORKER_CONNECTIONS}"
+        "listen unix:/tmp/mmx-apps/nginx.sock default_server;"
+        "listen unix:/tmp/mmx-apps/nginx.sock;"
+        "    # Only the private HAProxy socket can supply the address used in logs.\n"
+        "    set_real_ip_from unix:;\n"
+        "    real_ip_header X-Mmx-Client;\n"
         "/tmp/mmx-apps"
         "/etc/nginx/mmx"
         "/etc/nginx/mime.types"
@@ -32,6 +34,11 @@ let
         cfg.hosts.website
         cfg.hosts.websiteWww
         "4096"
+        "listen 0.0.0.0:${toString cfg.port} default_server;\n        listen [::]:${toString cfg.port} default_server;"
+        "listen 0.0.0.0:${toString cfg.port};\n        listen [::]:${toString cfg.port};"
+        ""
+        ""
+        ""
         runtime
         "${cfg.package}/etc/nginx/mmx"
         "${pkgs.mailcap}/etc/nginx/mime.types"
@@ -41,34 +48,12 @@ let
       ]
       (builtins.readFile ../deploy/apps/nginx.conf.template)
   );
-  haproxyConfig = pkgs.writeText "mmx-apps-haproxy.cfg" (
-    builtins.replaceStrings
-      [ "\${PORT}" "\${CLIENT_IP_HEADER}" "/tmp/mmx-apps/trusted-proxies.lst" "/tmp/mmx-apps" ]
-      [ (toString cfg.port) cfg.clientIpHeader (toString trustedProxies) runtime ]
-      (builtins.readFile ../deploy/apps/haproxy.cfg.template)
-  );
-  serviceConfig = {
-    User = "mmx-apps";
-    Group = "mmx-apps";
-    Restart = "on-failure";
-    RestartSec = 2;
-    LimitNOFILE = 32768;
-    NoNewPrivileges = true;
-    PrivateTmp = true;
-    ProtectSystem = "strict";
-    ProtectHome = true;
-    RuntimeDirectory = "mmx-apps";
-    RuntimeDirectoryMode = "0700";
-    # Both units own this shared socket directory; keep it during restarts.
-    RuntimeDirectoryPreserve = "restart";
-  };
   check = pkgs.callPackage ./apps-test.nix {
-    inherit nginxConfig haproxyConfig;
+    inherit nginxConfig;
     inherit (cfg)
       package
       hosts
       port
-      clientIpHeader
       ;
   };
 in
@@ -102,16 +87,6 @@ in
         default = "www.mmx.network";
       };
     };
-    trustedProxyCidrs = lib.mkOption {
-      type = lib.types.listOf (lib.types.strMatching "[0-9a-fA-F.:]+(/[0-9]+)?");
-      default = [ ];
-      description = "Only these immediate peers may supply the visitor IP header. Empty trusts no proxies.";
-    };
-    clientIpHeader = lib.mkOption {
-      type = lib.types.strMatching "[a-zA-Z0-9-]+";
-      default = "X-Forwarded-For";
-      description = "Single visitor IP supplied by trusted proxies, never an unvalidated header chain.";
-    };
   };
 
   config = lib.mkIf cfg.enable {
@@ -135,22 +110,21 @@ in
     systemd.services.mmx-apps-nginx = {
       description = "MMX static web apps";
       wantedBy = [ "multi-user.target" ];
-      serviceConfig = serviceConfig // {
+      after = [ "network.target" ];
+      serviceConfig = {
+        User = "mmx-apps";
+        Group = "mmx-apps";
+        Restart = "on-failure";
+        RestartSec = 2;
+        LimitNOFILE = 32768;
+        NoNewPrivileges = true;
+        PrivateTmp = true;
+        ProtectSystem = "strict";
+        ProtectHome = true;
+        RuntimeDirectory = "mmx-apps";
+        RuntimeDirectoryMode = "0700";
         ExecStartPre = "${pkgs.nginx}/bin/nginx -t -e stderr -c ${nginxConfig}";
         ExecStart = "${pkgs.nginx}/bin/nginx -e stderr -c ${nginxConfig} -g 'daemon off;'";
-      };
-    };
-    systemd.services.mmx-apps-haproxy = {
-      description = "MMX web app admission and request limits";
-      wantedBy = [ "multi-user.target" ];
-      wants = [ "mmx-apps-nginx.service" ];
-      after = [
-        "network.target"
-        "mmx-apps-nginx.service"
-      ];
-      serviceConfig = serviceConfig // {
-        ExecStartPre = "${pkgs.haproxy}/bin/haproxy -c -f ${haproxyConfig}";
-        ExecStart = "${pkgs.haproxy}/bin/haproxy -db -f ${haproxyConfig}";
         AmbientCapabilities = [ "CAP_NET_BIND_SERVICE" ];
         CapabilityBoundingSet = [ "CAP_NET_BIND_SERVICE" ];
       };
