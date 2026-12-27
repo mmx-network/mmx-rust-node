@@ -277,7 +277,7 @@
   white-space: nowrap;
 }
 .data-table th {
-  padding: var(--s3) var(--s5);
+  padding: var(--s2) var(--s5);
   color: var(--text-faint);
   font-size: var(--text-xs);
   font-weight: 500;
@@ -285,8 +285,8 @@
   border-block: 1px solid var(--border);
 }
 .data-table td {
-  padding: var(--s4) var(--s5);
-  height: 68px;
+  padding: var(--s2) var(--s5);
+  height: 44px;
   border-bottom: 1px solid var(--border);
   vertical-align: middle;
 }
