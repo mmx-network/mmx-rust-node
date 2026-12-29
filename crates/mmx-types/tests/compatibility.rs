@@ -37,9 +37,9 @@ fn generated_type_identities_match_the_native_cpp_snapshot() {
         );
         count += 1;
     }
-    assert_eq!(count, 638);
-    // Two descriptors for the additive Rust wallet address-derivation RPC.
-    assert_eq!(registry.len(), 646);
+    assert_eq!(count, 640);
+    // Eight additional registry entries include the Rust-only set_address_count_ex RPC pair.
+    assert_eq!(registry.len(), count + 8);
     assert_eq!(mmx::error_code_e::TXFEE_OVERRUN.value, 3169221647);
 }
 
