@@ -134,14 +134,19 @@ signing, arbitrary hash signing, signed transaction bytes or private keys.
 
 `feeLevel` is 1, 2, 3, 5 or 10, defaulting to the wallet's fee setting.
 `gasLimit` is an unsigned 32-bit execution-cost budget, default 5,000,000.
-Review displays the actual canonical template, transfers, calls/arguments,
-deployments, network, expiry and maximum fee (static cost plus execution budget,
-scaled by the fee ratio). The fee payer must cover this maximum. The wallet shows formatted amounts, recipients, memos, contract actions and
-named argument/value lists from the first review screen. The canonical signed
-quote then shows the maximum fee and total; signatures stay private. Structured
-additional details replace raw JSON. Contract balance/ownership changes are
-not simulated before review. After approval, a node dry run must succeed and stay
-within the approved maximum before broadcast. Submission returns `{ txid }`;
+The first review shows the requested amounts before fees, recipients, memos
+and contract actions. Confirmation highlights **Expected spend** for each
+currency. The wallet subtracts outputs returning to its own addresses from
+the funded inputs and adds the base network fee in MMX. Contract execution
+may cost extra. The wallet does not simulate contract balance or ownership
+changes before approval.
+
+Expand **Details** to inspect arguments, deployment data, funding sources,
+the base fee, the maximum network fee, the maximum MMX total and expiry.
+The fee payer must cover the maximum fee (static cost plus execution budget,
+scaled by the fee ratio). Signatures stay private until approval. After
+approval, a node dry run must succeed within the maximum before broadcast.
+Submission returns `{ txid }`;
 confirmation must be followed separately.
 
 Requests are bounded to 64 KiB, depth 32 and 4,096 JSON nodes, with at most
@@ -209,7 +214,7 @@ Keep a main wallet tab open to retain the timed session. If no wallet tab is
 available, a popup can still unlock locally; closing that popup purges its keys
 and the next request needs another unlock. If a selected tab stops responding during unlock, the request fails; no second
 signing session is opened automatically. Physical mobile suspension is
-still browser-dependent. The SDK requests a 480 × 800 content window; simple
+still browser-dependent. The SDK requests a 600 × 800 content window. Simple
 transfers (including a short memo) fit with approval controls visible. Longer
 contract details and smaller screens can scroll.
 

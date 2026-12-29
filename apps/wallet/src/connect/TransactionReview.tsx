@@ -1,6 +1,7 @@
 import { NATIVE_CONTRACT, normalizeAddress } from '../lib/address';
 import { sanitizeText, textForReview } from '../lib/text';
 import { AddressText, Amount, AssetIcon, Badge, Disclosure, Identicon, KeyValue, KeyValueList, Text } from '../ui/components';
+import { transactionFunds } from './pending';
 import { object, type Account, type PreparedTransaction } from './protocol';
 
 const rows = (v: unknown) => (Array.isArray(v) ? v.filter(object) : []);
@@ -87,13 +88,12 @@ export function TransactionReview({
   const decimals = prepared?.decimals ?? account.decimals ?? 6;
   const own = new Set(account.addresses);
   const single = outputs.length === 1 && !calls.length && !tx.deploy ? outputs[0] : null;
-  const nativeNet = prepared
-    ? rows(tx.inputs)
-        .filter((v) => v.contract === NATIVE_CONTRACT)
-        .reduce((n, v) => n + atomic(v.amount), 0n) -
-      outputs.filter((v) => v.contract === NATIVE_CONTRACT && own.has(String(v.address))).reduce((n, v) => n + atomic(v.amount), 0n)
-    : null;
-  const fee = prepared ? atomic(prepared.maxFee) : null;
+  const deposit = calls.length === 1 && !outputs.length && !tx.deploy && calls[0]?.__type === 'mmx.operation.Deposit' ? calls[0] : null;
+  const outgoing = prepared ? transactionFunds(prepared, account.addresses).outgoing : new Map<string, bigint>();
+  const nativeNet = outgoing.get(NATIVE_CONTRACT) ?? 0n;
+  const tokens = [...outgoing].filter(([contract, amount]) => contract !== NATIVE_CONTRACT && amount > 0n);
+  const contractAction = calls.length > 0 || !!tx.deploy;
+  const hasDetails = !!prepared || !!tx.deploy || calls.some(v => v.user || (Array.isArray(v.args) && v.args.length));
   const other = Object.fromEntries(
     Object.entries(tx).filter(
       ([k, v]) =>
@@ -124,12 +124,32 @@ export function TransactionReview({
   return (
     <div class={`connection__review${single ? ' connection__review--transfer' : ''}`} role="region" aria-label="Transaction details">
       <div class="connection__amount-hero">
-        {single ? (
+        {prepared ? (
           <>
-            <span class="connection__eyebrow">You send</span>
+            <span class="connection__eyebrow">Expected spend</span>
+            {tokens.map(([contract, amount]) => (
+              <div key={contract} class="connection__large-amount">
+                <Money value={amount} contract={contract} prepared={prepared} decimals={decimals} />
+                <div class="connection__token">
+                  <Badge tone="warning">Unverified token</Badge>
+                  <AddressText address={contract} mode="short" />
+                </div>
+              </div>
+            ))}
             <div class="connection__large-amount">
-              <Money value={single.amount} contract={String(single.contract ?? NATIVE_CONTRACT)} prepared={prepared} decimals={decimals} />
+              <Amount value={nativeNet + BigInt(prepared.fee)} decimals={decimals} symbol="MMX" size="xl" />
             </div>
+            <span class="connection__eyebrow">
+              {contractAction ? 'Includes the base fee. Execution may cost extra.' : 'Includes the network fee'}
+            </span>
+          </>
+        ) : single || deposit ? (
+          <>
+            <span class="connection__eyebrow">{deposit ? 'You deposit' : 'You send'}</span>
+            <div class="connection__large-amount">
+              <Money value={deposit?.amount ?? single?.amount} contract={String(deposit?.currency ?? single?.contract ?? NATIVE_CONTRACT)} decimals={decimals} />
+            </div>
+            <span class="connection__eyebrow">Before network fees</span>
           </>
         ) : (
           <>
@@ -156,7 +176,7 @@ export function TransactionReview({
             </div>
           ) : null}
           <Address address={String(v.address ?? 'No recipient')} own={own.has(String(v.address))} />
-          {v.contract !== NATIVE_CONTRACT ? (
+          {v.contract !== NATIVE_CONTRACT && (!prepared || !single || !tokens.length) ? (
             <div class="connection__token">
               <Badge tone="warning">Unverified token</Badge>
               <AddressText address={String(v.contract)} mode="short" />
@@ -182,7 +202,7 @@ export function TransactionReview({
               {calls.length > 1 ? ` ${i + 1}` : ''}
             </strong>
           </div>
-          {v.__type === 'mmx.operation.Deposit' ? (
+          {!prepared && !deposit && v.__type === 'mmx.operation.Deposit' ? (
             <div class="connection__deposit">
               <Money value={v.amount} contract={String(v.currency)} prepared={prepared} decimals={decimals} />
             </div>
@@ -194,26 +214,7 @@ export function TransactionReview({
             <KeyValue label="Action">
               <span class="connection__method">{textForReview(String(v.method ?? ''))}</span>
             </KeyValue>
-            {v.user ? (
-              <KeyValue label="Acting as">
-                <AddressText address={String(v.user)} mode="short" />
-              </KeyValue>
-            ) : null}
           </KeyValueList>
-          {Array.isArray(v.args) && v.args.length ? (
-            <Disclosure title="Action details" meta={`${v.args.length} ${v.args.length === 1 ? 'argument' : 'arguments'}`} defaultOpen>
-              <dl class="connection__arguments">
-                {v.args.map((arg, i) => (
-                  <div key={i}>
-                    <dt>Argument {i + 1}</dt>
-                    <dd>
-                      <DetailValue value={arg} />
-                    </dd>
-                  </div>
-                ))}
-              </dl>
-            </Disclosure>
-          ) : null}
         </div>
       ))}
       {object(tx.deploy) ? (
@@ -225,54 +226,91 @@ export function TransactionReview({
               .at(-1)}{' '}
             contract
           </strong>
-          <DetailValue value={Object.fromEntries(Object.entries(tx.deploy).filter(([k]) => k !== '__type'))} />
         </div>
       ) : null}
-      {calls.length || tx.deploy ? (
+      {contractAction ? (
         <div class="connection__notice">
-          <Text size="sm" tone="muted">
-            Contract actions can move funds or change ownership. Check the contract and action details before sending.
-          </Text>
+          <Text size="sm" tone="muted">Contracts can move funds or change ownership.</Text>
         </div>
       ) : null}
-      {fee !== null && nativeNet !== null && nativeNet >= 0n ? <div class="connection__cost">
-        <KeyValueList variant="compact">
-          <KeyValue label="Maximum total" emphasis>
-            <Amount value={nativeNet + fee} decimals={decimals} symbol="MMX" size="lg" />
-          </KeyValue>
-        </KeyValueList>
-      </div> : null}
-      {prepared ? (
-        <Disclosure title="More details">
-          <KeyValueList variant="compact">
-            <KeyValue label="Network">{sanitizeText(account.network,64)}</KeyValue>
-            <KeyValue label="From">
-              <AddressText address={account.address} mode="short" />
-            </KeyValue>
-            <KeyValue label="Static network fee">
-              <Amount value={atomic(prepared.fee)} decimals={decimals} symbol="MMX" />
-            </KeyValue>
-            <KeyValue label="Valid through block">{prepared.expires.toLocaleString()}</KeyValue>
-            {prepared.transaction.sender ? (
-              <KeyValue label="Fee payer">
-                <AddressText address={String(prepared.transaction.sender)} mode="short" />
-              </KeyValue>
-            ) : null}
-          </KeyValueList>
-          {rows(tx.inputs).length ? (
-            <div class="connection__funding">
-              <Text size="sm" tone="muted">
-                Funds used
-              </Text>
-              {rows(tx.inputs).map((v, i) => (
-                <div key={i}>
-                  <AddressText address={String(v.address)} mode="short" />
-                  <Money value={v.amount} contract={String(v.contract)} prepared={prepared} decimals={decimals} />
-                </div>
-              ))}
+      {hasDetails ? (
+        <Disclosure title="Details" key={prepared ? 'confirmation' : 'preview'}>
+          {calls.map((v, i) => (
+            <div class="connection__call-details" key={i}>
+              {calls.length > 1 && <strong>Action {i + 1}</strong>}
+              <KeyValueList variant="compact">
+                {prepared && v.__type === 'mmx.operation.Deposit' ? (
+                  <KeyValue label="Deposit">
+                    <Money value={v.amount} contract={String(v.currency)} prepared={prepared} decimals={decimals} />
+                  </KeyValue>
+                ) : null}
+                {v.user ? (
+                  <KeyValue label="Acting as">
+                    <AddressText address={String(v.user)} mode="short" />
+                  </KeyValue>
+                ) : null}
+              </KeyValueList>
+              {Array.isArray(v.args) && v.args.length ? (
+                <dl class="connection__arguments">
+                  {v.args.map((arg, i) => (
+                    <div key={i}>
+                      <dt>Argument {i + 1}</dt>
+                      <dd>
+                        <DetailValue value={arg} />
+                      </dd>
+                    </div>
+                  ))}
+                </dl>
+              ) : null}
             </div>
+          ))}
+          {object(tx.deploy) ? (
+            <DetailValue value={Object.fromEntries(Object.entries(tx.deploy).filter(([k]) => k !== '__type'))} />
           ) : null}
-          {Object.keys(other).length ? <DetailValue value={other} /> : null}
+          {prepared ? (
+            <>
+              <KeyValueList variant="compact">
+                {single ? (
+                  <KeyValue label="Transfer">
+                    <Money value={single.amount} contract={String(single.contract)} prepared={prepared} decimals={decimals} />
+                  </KeyValue>
+                ) : null}
+                <KeyValue label="Base network fee">
+                  <Amount value={BigInt(prepared.fee)} decimals={decimals} symbol="MMX" />
+                </KeyValue>
+                <KeyValue label="Maximum network fee">
+                  <Amount value={BigInt(prepared.maxFee)} decimals={decimals} symbol="MMX" />
+                </KeyValue>
+                <KeyValue label="Maximum total">
+                  <Amount value={nativeNet + BigInt(prepared.maxFee)} decimals={decimals} symbol="MMX" />
+                </KeyValue>
+                <KeyValue label="Network">{sanitizeText(account.network,64)}</KeyValue>
+                <KeyValue label="From">
+                  <AddressText address={account.address} mode="short" />
+                </KeyValue>
+                <KeyValue label="Valid through block">{prepared.expires.toLocaleString()}</KeyValue>
+                {prepared.transaction.sender ? (
+                  <KeyValue label="Fee payer">
+                    <AddressText address={String(prepared.transaction.sender)} mode="short" />
+                  </KeyValue>
+                ) : null}
+              </KeyValueList>
+              {rows(tx.inputs).length ? (
+                <div class="connection__funding">
+                  <Text size="sm" tone="muted">
+                    Funds used
+                  </Text>
+                  {rows(tx.inputs).map((v, i) => (
+                    <div key={i}>
+                      <AddressText address={String(v.address)} mode="short" />
+                      <Money value={v.amount} contract={String(v.contract)} prepared={prepared} decimals={decimals} />
+                    </div>
+                  ))}
+                </div>
+              ) : null}
+              {Object.keys(other).length ? <DetailValue value={other} /> : null}
+            </>
+          ) : null}
         </Disclosure>
       ) : null}
     </div>

@@ -2157,10 +2157,11 @@ main wallet continues signing across separate requests. Closing a popup after
 submission begins reports an uncertain outcome rather than a false rejection.
 
 The first review renders formatted transfers, full recipient addresses, memos
-and structured contract actions/arguments; the canonical quote adds exact fees
-and maximum total. Generic VM arguments retain their values and escaped control
-characters. No raw JSON is shown. Approval buttons and the maximum fee remain
-visible while longer details scroll. Website-blocking input width follows the
+and structured contract actions. Confirmation emphasizes net outgoing amounts
+plus the base fee. Execution costs can increase the final charge. The collapsed
+Details section includes the maximum fee, maximum MMX total and structured
+arguments with escaped control characters. Approval buttons remain visible
+while longer details scroll. Website-blocking input width follows the
 settings row at desktop and phone widths. Scoped styles and shared wallet UI
 components keep desktop controls and the standard send flow unchanged. The
 external popup protocol is version 2; both locally hosted pages must be
@@ -2210,8 +2211,9 @@ relay; only ephemeral ciphertext crosses the same-origin channel. Temporary
 encoded plaintext buffers are overwritten; browser/JavaScript memory reclamation
 is not a guarantee of zeroization for transient strings. Closed/unreachable
 main tabs cannot retain this session; a genuinely cold popup still purges on
-close. A 480 × 800 default and compact transfer rows remove scrolling for a
-simple transfer, including a short memo, without hiding the maximum fee.
+close. Compact transfer rows keep a simple transfer, a short memo and the
+expected spend visible without scrolling even at the previous 480 × 800 size.
+The SDK now requests 600 × 800 so a full contract address fits on one line.
 
 Evidence: 549 unit tests pass, including credential round-trip, ciphertext
 tampering, recipient/context changes and non-extractable private keys. The

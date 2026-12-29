@@ -146,15 +146,41 @@ test('connecting, sending and rejecting each use one new popup and close it', as
   });
   await expect(popup.getByRole('heading', { name: 'Review transaction' })).toBeVisible();
   await expect(popup.getByText('Deposit to contract', { exact: true })).toBeVisible();
-  await expect(popup.locator('.connection__deposit')).toContainText('1');
+  await expect(popup.locator('.connection__large-amount .amount__number')).toHaveText('1');
+  await popup.evaluate(() => document.fonts.ready);
+  const contract = popup.locator('.connection__call .address--full');
+  await expect(contract).toHaveText(CONTRACT);
+  const rows = await contract.locator('.address__chunk').evaluateAll(chunks =>
+    new Set(chunks.map(chunk => chunk.getBoundingClientRect().top)).size
+  );
+  expect(rows).toBe(1);
   await expect(popup.locator('pre')).toHaveCount(0);
   await expect(popup.getByText('__type', { exact: false })).toHaveCount(0);
   await capture(popup, 'connection-contract-preview');
   expect((await rpc.requests()).filter((r) => r.method === 'POST')).toEqual([]);
+  const details = popup.getByRole('button', { name: 'Details', exact: true });
+  const argument = popup.getByText('“12345678901234567890”', { exact: true });
+  await expect(details).toHaveAttribute('aria-expanded', 'false');
+  await details.click();
+  await expect(argument).toBeVisible();
   await quote(popup);
-  await expect(popup.getByText('Maximum network fee', { exact: true })).toBeVisible();
-  await expect(popup.getByText('“12345678901234567890”', { exact: true })).toBeVisible();
+  await expect(popup.getByText('Expected spend', { exact: true })).toBeInViewport();
+  await expect(popup.getByText('Includes the base fee. Execution may cost extra.')).toBeVisible();
+  await expect(details).toHaveAttribute('aria-expanded', 'false');
+  await expect(argument).toBeHidden();
+  await expect(popup.getByText(/Maximum (network fee|total)/)).toHaveCount(0);
   await capture(popup, 'connection-contract-confirm');
+  await details.click();
+  await expect(argument).toBeVisible();
+  const amountFor = (label: string) =>
+    popup.locator('.kv__row').filter({ has: popup.getByText(label, { exact: true }) }).locator('.amount__number');
+  const baseFee = Number(await amountFor('Base network fee').innerText());
+  const maxFee = Number(await amountFor('Maximum network fee').innerText());
+  expect(maxFee).toBeGreaterThan(baseFee);
+  expect(Number(await amountFor('Maximum total').innerText())).toBeCloseTo(1 + maxFee, 6);
+  const expected = popup.locator('.connection__large-amount .amount__number');
+  expect(Number(await expected.innerText())).toBeCloseTo(1 + baseFee, 6);
+  await details.click();
   expect((await rpc.requests()).filter((r) => r.method === 'POST')).toEqual([]);
   await popup.getByRole('button', { name: 'Send now', exact: true }).click();
   await expect.poll(() => popup.isClosed()).toBe(true);
@@ -181,6 +207,35 @@ test('connecting, sending and rejecting each use one new popup and close it', as
   await popup.getByRole('button', { name: 'Reject', exact: true }).click();
   await expect.poll(() => popup.isClosed()).toBe(true);
   await expect(page.getByRole('button', { name: 'Lock', exact: true }).first()).toBeVisible();
+});
+
+test('expected spend separates tokens and excludes transfers back to this wallet', async ({ page, rpc, context }) => {
+  const token = testAddress('connected-token');
+  await rpc.token(token, 'TKN', { decimals: 2 });
+  const wallet = await openFundedWallet(page, async address => {
+    await rpc.fund({ address, amount: '50000000' });
+    await rpc.fund({ address, amount: '1000', contract: token });
+  });
+  await enable(page);
+  const site = await context.newPage();
+  await connect(site);
+  const popup = await requested(site, {
+    outputs: [
+      { ...transfer.outputs[0], address: wallet.addresses[1] },
+      { ...transfer.outputs[0], contract: token, amount: '125' },
+    ],
+  });
+  await quote(popup);
+  const summary = popup.locator('.connection__amount-hero');
+  await expect(summary.locator('.amount__symbol')).toHaveText(['TKN', 'MMX']);
+  await expect(summary.locator('.amount__number').first()).toHaveText('1.25');
+  await expect(summary.getByText('Unverified token')).toBeVisible();
+  await popup.getByRole('button', { name: 'Details', exact: true }).click();
+  const fee = popup.locator('.kv__row').filter({ hasText: 'Base network fee' }).locator('.amount__number');
+  await expect(summary.locator('.amount__number').last()).toHaveText(await fee.innerText());
+  await popup.getByRole('button', { name: 'Reject', exact: true }).click();
+  await expect.poll(() => popup.isClosed()).toBe(true);
+  expect(await rpc.broadcasts()).toEqual([]);
 });
 
 for (const passphrase of [undefined, 'timed popup unlock']) {
