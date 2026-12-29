@@ -981,6 +981,9 @@ impl Node {
         if let Some(reply) = self.peer_state.call(request)? {
             return Ok(reply);
         }
+        if request.name == "mmx.Node.simulate" {
+            return crate::rpc::ReadTask::capture(self)?.call(request);
+        }
         if crate::transactions::is_balance_method(&request.name) {
             return crate::transactions::balance_response(self.chain.selected().storage(), request);
         }

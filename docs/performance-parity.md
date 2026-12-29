@@ -2134,7 +2134,7 @@ denied. The wallet's 536 unit tests and full 53-test Chromium suite passed;
 affected connection/timeout tests were repeated after permission persistence
 and focus-timer changes. Cross-origin tests use real popup windows, production
 CSP/COOP, and actual WASM signing. They cover default-off, connect consent,
-no POST before approval, exact contract arguments, secrets absent from messages,
+no signed POST before approval, exact contract arguments, secrets absent from messages,
 rejection, warm reuse, local unlock fallback, lock, disable and block/unblock.
 Backend tests cover stale metadata, conflicting quotes, maximum-fee reservation,
 uncertain submissions and lock/revocation during dry run. The actual Docker
@@ -2304,3 +2304,26 @@ chain reads and NFT transfer/deposit
 funding with duplicate-spend reservations. The Metalstorm integration also
 verifies these proofs independently and signs deployable Binary, WebData and
 Executable contracts with this WASM.
+
+
+## Unsigned contract simulation (2026-12-29)
+
+Both nodes expose `Node.simulate` and `POST /wapi/transaction/simulate`.
+The simulated public-key wallet transaction has no solutions or supplied
+execution result. Each distinct signer contributes one public-key fee. The
+C++ node executes in a disposable storage cache. Rust holds a bounded RPC
+worker slot, releases the node lock after capturing a snapshot and drops the
+execution overlay. Simulation returns only a receipt. Validation, admission,
+block processing and broadcast retain their signed authorization paths.
+
+Wallet contract reviews add one unsigned RPC after the user continues.
+The wallet checks the fee against the cost, fee ratio and approved cap,
+groups execution effects by currency and wallet address, and keeps expected
+payouts separate from outgoing funds. Reservations still use gross inputs
+and the maximum fee. A missing endpoint on a legacy server produces a
+clearly marked base-fee estimate. A failed execution blocks confirmation.
+
+The C++ token mint test compares simulated and signed receipts. Rust checks
+nine cases including mint, deposit, write, rollback and nested calls. The
+signed C++ fixture generator reproduced all 2,016 reference cases byte for
+byte. These checks use isolated test stores and make no throughput claim.

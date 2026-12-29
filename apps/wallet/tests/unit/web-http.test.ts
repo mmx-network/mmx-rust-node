@@ -45,15 +45,21 @@ describe('read paths', () => {
   });
 
   it('rejects everything else', () => {
-    for (const bad of ['', '/', '/wallet/keys', '/balance?id=mmx1abc', '/transaction/broadcast', '/transaction/validate', '/node/info/', '//node/info', '/address/../wallet', '/address?id=a%2F', '/address?id=a b', '/address?id=a#x', '/address?id=a.b', '/address?id=a/b', '/address?id=a?b', 'http://evil/node/info', `/address?id=${'a'.repeat(600)}`]) {
+    for (const bad of ['', '/', '/wallet/keys', '/balance?id=mmx1abc', '/transaction/broadcast', '/transaction/validate', '/transaction/simulate', '/node/info/', '//node/info', '/address/../wallet', '/address?id=a%2F', '/address?id=a b', '/address?id=a#x', '/address?id=a.b', '/address?id=a/b', '/address?id=a?b', 'http://evil/node/info', `/address?id=${'a'.repeat(600)}`]) {
       expect(() => checkReadPath(bad), bad).toThrow(expect.objectContaining({ code: 'invalid_argument' }));
     }
   });
 });
 
 describe('RpcHttp', () => {
-  it('sends a signed transfer only by its dry run and its broadcast', () => {
-    expect(Object.getOwnPropertyNames(RpcHttp.prototype).filter((n) => n !== 'constructor' && n !== 'request').sort()).toEqual(['broadcast', 'get', 'validate']);
+  it('rejects signing material and receipts before sending a simulation request', async () => {
+    expect(Object.getOwnPropertyNames(RpcHttp.prototype).filter((n) => n !== 'constructor' && n !== 'request').sort()).toEqual(['broadcast', 'get', 'simulate', 'validate']);
+    let calls = 0;
+    const http = new RpcHttp(async () => { calls++; return new Response('{}'); }, 'https://x');
+    for (const data of [{ solutions: [{}] }, { content_hash: 'hash' }, { exec_result: {} }]) {
+      expect(await code(http.simulate(data))).toBe('invalid_argument');
+    }
+    expect(calls).toBe(0);
   });
 
   it('sends credential-free, uncached, non-redirecting requests to the base URL', async () => {

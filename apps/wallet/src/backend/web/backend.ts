@@ -41,6 +41,7 @@ import { WebsiteSessions } from '../../connect/sessions';
 import { ReservationStore, type Reservation } from './reservations';
 import { Clipboard, downloadFile, openExplorer, pickTextFile } from './browser';
 import { preventSilentAccess } from './credentials';
+import { applySimulation } from './simulation';
 import { RpcHttp, type FetchLike } from './http';
 import { parseRpcUrl } from './rpc-url';
 import { isFingerprint, LOCK_SIGNAL_KEY, MetadataStore, STORAGE_KEY, type StorageLike, type WalletRecord } from './store';
@@ -905,8 +906,6 @@ export class WebBackend implements Backend {
       txid, expires: Number(tx.expires), sender: String(tx.sender), senderFee: maxFee,
       inputs: inputs.filter((i) => own.has(i.address)).map((i) => ({ ...i, amount: BigInt(i.amount) })),
     };
-    this.prunePrepared();
-    while (this.prepared.size >= MAX_PREPARED) this.prepared.delete(this.prepared.keys().next().value!);
     const { solutions: _solutions, content_hash: _hash, ...review } = tx;
     const used = new Set(inputs.map((i) => i.contract));
     for (const output of tx.outputs as Array<{contract:string}>) used.add(output.contract);
@@ -916,7 +915,16 @@ export class WebBackend implements Backend {
       maxFee: maxFee.toString(), expires: reservation.expires, height: chain.height, decimals: chain.params.decimals,
       transaction: review, currencies: [...chain.currencies].filter(([contract]) => used.has(contract)).map(([contract, c]) => ({ contract, ...c })),
     };
+    if (review.deploy || (Array.isArray(review.execute) && review.execute.length)) {
+      const preview = await this.http.simulate(review);
+      this.stillOpen(walletId, vault);
+      this.checkWebsite(site);
+      if (permissionEpoch !== this.websiteEpoch) fail('prepared_not_found');
+      if (preview) applySimulation(result, preview.value, own, chain.params);
+    }
     if (!boundedJson(result, 65_536)) fail('invalid_argument');
+    this.prunePrepared();
+    while (this.prepared.size >= MAX_PREPARED) this.prepared.delete(this.prepared.keys().next().value!);
     this.prepared.set(txid, { walletId, txJson, createdAt: this.now(), reservation, vault, websiteOrigin: site });
     return result;
   }

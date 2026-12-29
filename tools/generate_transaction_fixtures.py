@@ -5,6 +5,8 @@ import pathlib
 import shlex
 import subprocess
 import tempfile
+
+from native_transactions import transaction_reference
 p=argparse.ArgumentParser(description=__doc__)
 p.add_argument('--source',type=pathlib.Path,default=pathlib.Path.home()/'workspace/mmx-node')
 p.add_argument('--build',type=pathlib.Path)
@@ -19,10 +21,7 @@ for line in (target/'flags.make').read_text().splitlines():
         flags[key]=shlex.split(value)
 link=shlex.split((target/'link.txt').read_text())
 native=(a.source/'src/Node_validate.cpp').read_text()
-start=native.index('void Node::execute(\tstd::shared_ptr<const Transaction>')
-end=native.index('\nvoid Node::validate_diff_adjust',start)
-methods=native[start:end].replace('Node::','ReferenceNode::')
-source=(root/'tools/reference_transactions.cpp').read_text().replace('// MMX_NATIVE_VALIDATION',methods)
+source = transaction_reference((root / 'tools/reference_transactions.cpp').read_text(), native)
 with tempfile.TemporaryDirectory(prefix='mmx-transactions-') as tmp:
     cpp=pathlib.Path(tmp)/'reference_transactions.cpp'
     cpp.write_text(source)

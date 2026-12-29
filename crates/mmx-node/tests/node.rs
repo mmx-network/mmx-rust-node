@@ -913,6 +913,7 @@ fn peer_socket_has_only_native_router_methods_and_never_executes_validation() {
     let mut connection = connect_peer(&server.address().to_string());
     for method in [
         record("mmx.Node.validate", [("tx".into(), V::Optional(None))]),
+        record("mmx.Node.simulate", [("tx".into(), V::Optional(None))]),
         record(
             "mmx.Node.get_all_balances",
             [

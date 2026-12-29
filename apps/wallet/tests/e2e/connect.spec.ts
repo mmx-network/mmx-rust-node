@@ -165,11 +165,20 @@ test('connecting, sending and rejecting each use one new popup and close it', as
   await expect(argument).toBeVisible();
   await quote(popup);
   await expect(popup.getByText('Expected spend', { exact: true })).toBeInViewport();
-  await expect(popup.getByText('Includes the base fee. Execution may cost extra.')).toBeVisible();
+  await expect(popup.getByText('Includes estimated network and execution fees')).toBeVisible();
+  await expect(popup.getByText('Expected to receive')).toBeInViewport();
+  await expect(popup.locator('.connection__received .amount__number')).toHaveText('3');
+  await expect(popup.locator('.connection__received .amount__symbol')).toHaveText('GOLD');
   await expect(details).toHaveAttribute('aria-expanded', 'false');
   await expect(argument).toBeHidden();
   await expect(popup.getByText(/Maximum (network fee|total)/)).toHaveCount(0);
   await capture(popup, 'connection-contract-confirm');
+  await expect(details).toBeInViewport();
+  const originalSize = await popup.evaluate(() => ({ width: innerWidth, height: innerHeight }));
+  await popup.setViewportSize(MOBILE);
+  await expect(popup.getByText('Expected to receive')).toBeInViewport();
+  expect(await popup.locator('.connection__amount-hero').evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+  await popup.setViewportSize(originalSize);
   await details.click();
   await expect(argument).toBeVisible();
   const amountFor = (label: string) =>
@@ -179,9 +188,11 @@ test('connecting, sending and rejecting each use one new popup and close it', as
   expect(maxFee).toBeGreaterThan(baseFee);
   expect(Number(await amountFor('Maximum total').innerText())).toBeCloseTo(1 + maxFee, 6);
   const expected = popup.locator('.connection__large-amount .amount__number');
-  expect(Number(await expected.innerText())).toBeCloseTo(1 + baseFee, 6);
+  const execution = Number(await amountFor('Estimated execution fee').innerText());
+  expect(execution).toBeGreaterThan(0);
+  expect(Number(await expected.innerText())).toBeCloseTo(1 + baseFee + execution, 6);
   await details.click();
-  expect((await rpc.requests()).filter((r) => r.method === 'POST')).toEqual([]);
+  expect((await rpc.requests()).filter((r) => r.method === 'POST').map(r => r.path)).toEqual(['/transaction/simulate']);
   await popup.getByRole('button', { name: 'Send now', exact: true }).click();
   await expect.poll(() => popup.isClosed()).toBe(true);
   await expect.poll(() => result(site)).toMatchObject({ txid: expect.stringMatching(/^[0-9A-F]{64}$/) });

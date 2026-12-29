@@ -606,3 +606,62 @@ fn farmer_rpc_reads_mixed_reward_rows_and_compaction_preserves_rollback() {
     );
     assert_eq!(response(&rolled_back, "/farmers")[0]["block_count"], 1);
 }
+
+#[test]
+fn simulation_is_post_only_and_cannot_submit_unsigned_requests() {
+    let (node, block, _) = crate::rpc::tests::fixture();
+    let cache = node.lock().unwrap().rpc_cache.clone().unwrap();
+    rpc::cache::web_ready_for_test(&cache);
+    let mut tx = block.field("tx_list").unwrap().seq().unwrap()[0]
+        .record()
+        .unwrap()
+        .clone();
+    tx.fields
+        .insert("exec_result".into(), mmx_consensus::Value::Optional(None));
+    let params = node.lock().unwrap().chain.selected().params().clone();
+    tx.fields.insert(
+        "static_cost".into(),
+        mmx_consensus::Value::Uint(tx.calc_cost(&(&params).into()).unwrap()),
+    );
+    tx.fields.insert(
+        "content_hash".into(),
+        mmx_consensus::Value::Bytes(tx.calc_hash(true, 0).unwrap().to_vec()),
+    );
+    let fee = node
+        .lock()
+        .unwrap()
+        .validate_transaction(&tx)
+        .unwrap()
+        .total_fee;
+    let post = |path: &str, tx: &Value| {
+        respond(
+            &node,
+            Some(&cache),
+            "POST",
+            path,
+            &serde_json::to_vec(tx).unwrap(),
+            Instant::now() + Duration::from_secs(5),
+        )
+    };
+    let mut body = Context::new(params, 0)
+        .render(&rpc::to_json_record(&tx).unwrap())
+        .unwrap();
+    assert!(body["sender"].as_str().unwrap().starts_with("mmx1"));
+    assert_eq!(get(&node, "/wapi/transaction/simulate").status, 405);
+    assert_eq!(post("/wapi/transaction/simulate", &body).status, 400);
+    body.as_object_mut().unwrap().remove("solutions");
+    body.as_object_mut().unwrap().remove("content_hash");
+    let reply = post("/wapi/transaction/simulate", &body);
+    assert_eq!(
+        reply.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&reply.body)
+    );
+    let receipt: Value = serde_json::from_slice(&reply.body).unwrap();
+    assert_eq!(receipt["total_fee"], fee);
+    assert_eq!(receipt["did_fail"], false);
+    assert!(receipt["inputs"].is_array() && receipt["outputs"].is_array());
+    assert_eq!(post("/wapi/transaction/broadcast", &body).status, 400);
+    assert_eq!(node.lock().unwrap().pending_transactions(), 0);
+}

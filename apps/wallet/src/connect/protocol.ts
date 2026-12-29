@@ -24,6 +24,11 @@ export interface PreparedTransaction {
   txid: string;
   fee: string;
   maxFee: string;
+  simulation?: {
+    fee: string;
+    spent: Array<{ contract: string; amount: string }>;
+    received: Array<{ contract: string; amount: string }>;
+  };
   expires: number;
   height: number;
   network: string;

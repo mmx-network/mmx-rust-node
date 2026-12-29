@@ -234,13 +234,16 @@ export function parseHistory(v: unknown, params: ChainParams, expectedAddress?: 
   return parseHistoryPage(v, params, expectedAddress).rows;
 }
 
-function parseIo(v: unknown, params: ChainParams): TxIo {
+export function parseIo(v: unknown, params: ChainParams): TxIo {
   const o = asObject(v, 'tx io');
   const contract = address(o, 'contract');
   const io: TxIo = { address: address(o, 'address'), contract, amount: atomic(o.amount) };
   const memo = optionalMemo(o);
   if (memo) io.memo = memo;
-  if (typeof o.decimals === 'number' && o.is_nft !== true) {
+  if (o.is_nft === true && contract !== NATIVE_CONTRACT) {
+    io.decimals = 0;
+    io.symbol = 'NFT';
+  } else if (typeof o.decimals === 'number') {
     io.decimals = decimals(o, contract, params);
     io.symbol = symbolFor(o, contract);
   }

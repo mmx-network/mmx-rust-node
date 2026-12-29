@@ -1340,10 +1340,44 @@ describe('custom website transactions', () => {
     const second = await b.prepareTransaction(info.id, req, site);
     expect(first.transaction.inputs).toContainEqual(expect.objectContaining({ address: addresses[0], contract: TOKEN, amount: '1' }));
     expect(first.currencies).toContainEqual({ contract: TOKEN, decimals: 0, symbol: 'NFT' });
-    expect(fetchFn.calls.filter(p => p.startsWith('POST'))).toEqual([]);
+    expect(fetchFn.calls.filter(p => p.startsWith('POST'))).toEqual(action === 'deposit' ? Array(2).fill('POST /transaction/simulate') : []);
     await b.broadcast(info.id, first.txid);
     expect(await code(b.broadcast(info.id, second.txid))).toBe('insufficient_funds');
     expect(fetchFn.calls.filter(p => p === 'POST /transaction/broadcast')).toHaveLength(1);
+  });
+
+  const contractCall = { network: 'mainnet', transaction: {
+    execute: [{ __type: 'mmx.operation.Execute', address: RECIPIENT, method: 'buy', args: [] }],
+  } };
+  it('sends only unsigned contract data before approval and tolerates a legacy node', async () => {
+    const b = backend({ fetch: async (input, init) => {
+      if (new URL(input).pathname === '/transaction/simulate') {
+        const tx = JSON.parse(String(init.body));
+        expect(tx.solutions).toBeUndefined();
+        expect(tx.content_hash).toBeUndefined();
+        expect(tx.execute[0].method).toBe('buy');
+        return new Response('', { status: 404 });
+      }
+      return fetchFn(input, init);
+    } });
+    const { info } = await openWallet(b, [50n * MMX]);
+    await enable(b);
+    const quote = await b.prepareTransaction(info.id, contractCall, site);
+    expect(quote.simulation).toBeUndefined();
+    expect(fetchFn.calls.filter(p => p.startsWith('POST'))).toEqual([]);
+  });
+
+  it.each([
+    [{ did_fail: true }, 'simulation_failed'],
+    [{ did_fail: false, total_fee: 0, total_cost: 1, inputs: [], outputs: [] }, 'rpc_response_invalid'],
+    [{ did_fail: false, total_fee: 100000000, total_cost: 100000000, inputs: [], outputs: [] }, 'rpc_response_invalid'],
+  ] as const)('blocks failed or inconsistent simulation replies %o', async (reply, expected) => {
+    const b = backend();
+    const { info } = await openWallet(b, [50n * MMX]);
+    await enable(b);
+    rpc.handle('POST', '/__mock/fail', JSON.stringify({ path: '/transaction/simulate', mode: 'status', status: 200, body: JSON.stringify(reply) }));
+    expect(await code(b.prepareTransaction(info.id, contractCall, site))).toBe(expected);
+    expect(fetchFn.calls.filter(p => p.startsWith('POST'))).toEqual(['POST /transaction/simulate']);
   });
 
   it('revokes cross-popup grants on block or disable, without restoring them on unblock', async () => {

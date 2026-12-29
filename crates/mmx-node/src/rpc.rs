@@ -58,6 +58,7 @@ pub const METHODS: &[&str] = &[
     "get_total_balance",
     "get_total_balances",
     "validate",
+    "simulate",
     "add_transaction",
 ];
 
@@ -88,13 +89,13 @@ impl Drop for ReadPermit {
         self.0.fetch_sub(1, Ordering::AcqRel);
     }
 }
-struct ReadTask {
+pub(crate) struct ReadTask {
     storage: mmx_vm::StorageDb,
     context: mmx_execution::transaction::TransactionContext,
     _permit: ReadPermit,
 }
 impl ReadTask {
-    fn capture(node: &Node) -> Result<Self> {
+    pub(crate) fn capture(node: &Node) -> Result<Self> {
         let permit = ReadPermit::acquire(&node.rpc_workers)?;
         let selected = node.chain.selected();
         let db = selected.storage().database();
@@ -113,20 +114,25 @@ impl ReadTask {
             _permit: permit,
         })
     }
-    fn call(&mut self, request: &Record) -> Result<Record> {
-        if request.name == "mmx.Node.validate" {
+    pub(crate) fn call(&mut self, request: &Record) -> Result<Record> {
+        if matches!(
+            request.name.as_str(),
+            "mmx.Node.validate" | "mmx.Node.simulate"
+        ) {
+            let tx = request.field("tx")?.record()?;
+            let result = if request.name == "mmx.Node.simulate" {
+                if self.context.height < self.context.params.transaction_activation {
+                    return Err(error("transactions not live yet"));
+                }
+                mmx_execution::transaction::simulate(&self.storage, &self.context, tx)?
+            } else {
+                crate::transactions::validate_snapshot(&mut self.storage, &self.context, tx)?
+            };
             Ok(crate::node::record(
-                "mmx.Node.validate.return",
+                &format!("{}.return", request.name),
                 [(
                     "_ret_0".into(),
-                    mmx_consensus::Value::Record(
-                        crate::transactions::validate_snapshot(
-                            &mut self.storage,
-                            &self.context,
-                            request.field("tx")?.record()?,
-                        )?
-                        .to_record(),
-                    ),
+                    mmx_consensus::Value::Record(result.to_record()),
                 )],
             ))
         } else {
@@ -203,7 +209,9 @@ fn dispatch_until(
             let task = history::Task::capture(&n, &request)?;
             drop(n);
             task.call(&request, end)?
-        } else if method == "validate" || crate::transactions::is_balance_method(&request.name) {
+        } else if matches!(method, "validate" | "simulate")
+            || crate::transactions::is_balance_method(&request.name)
+        {
             let mut task = ReadTask::capture(&n)?;
             drop(n);
             task.call(&request)?
@@ -859,6 +867,35 @@ pub(crate) mod tests {
         let mut expected_json = to_json_record(&expected).unwrap();
         expected_json.as_object_mut().unwrap().remove("__type");
         assert_eq!(result, expected_json);
+        assert!(dispatch(
+            &node,
+            "simulate",
+            json!({"tx":to_json_record(&tx).unwrap()})
+        )
+        .is_err());
+        let mut unsigned = tx.clone();
+        unsigned
+            .fields
+            .insert("solutions".into(), N::Sequence(vec![]));
+        unsigned
+            .fields
+            .insert("content_hash".into(), N::Bytes(vec![0; 32]));
+        let args = json!({"tx":to_json_record(&unsigned).unwrap()});
+        for _ in 0..2 {
+            assert_eq!(
+                dispatch(&node, "simulate", args.clone()).unwrap(),
+                expected_json
+            );
+        }
+        assert!(dispatch(&node, "validate", args.clone()).is_err());
+        assert!(dispatch(
+            &node,
+            "add_transaction",
+            json!({"tx":args["tx"],"pre_validate":true})
+        )
+        .is_err());
+        assert_eq!(node.lock().unwrap().pending_transactions(), 0);
+
         assert_eq!(node.lock().unwrap().rpc_workers.load(Ordering::Acquire), 0);
         tx.fields.insert(
             "exec_result".into(),

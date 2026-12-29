@@ -6,6 +6,8 @@ import shlex
 import subprocess
 import tempfile
 
+from native_transactions import transaction_reference
+
 p = argparse.ArgumentParser(description=__doc__)
 p.add_argument('--source', type=pathlib.Path, default=pathlib.Path.home() / 'workspace/mmx-node')
 p.add_argument('--build', type=pathlib.Path)
@@ -29,9 +31,8 @@ def section(text, start, end):
 node = (a.source / 'src/Node.cpp').read_text()
 validate = (a.source / 'src/Node_validate.cpp').read_text()
 verify = (a.source / 'src/Node_verify.cpp').read_text()
-tx_methods = section(validate, 'void Node::execute(\tstd::shared_ptr<const Transaction>', '\nvoid Node::validate_diff_adjust')
 foundation = (root / 'tools/reference_transactions.cpp').read_text().split('std::vector<Spec> cases()')[0]
-foundation = foundation.replace('// MMX_NATIVE_VALIDATION', tx_methods.replace('Node::', 'ReferenceNode::'))
+foundation = transaction_reference(foundation, validate)
 foundation = foundation.replace('std::unordered_map<addr_t,std::vector<hash_t>> mutate_map;', '''std::unordered_map<addr_t,std::vector<hash_t>> mutate_map;
     std::map<addr_t,std::set<addr_t>> wait_map; std::map<addr_t,std::shared_ptr<int>> signal_map;
     void setup_wait(const hash_t&,const addr_t&); void wait(const hash_t&)const{} void signal(const hash_t&)const{}

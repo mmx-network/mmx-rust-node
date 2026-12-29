@@ -22,6 +22,7 @@ const MESSAGES: Record<ErrorCode, string> = {
   rpc_network_mismatch: 'The network server is on a different network.',
   rpc_http_error: 'The network server reported a problem. Try again in a moment.',
   rpc_response_invalid: 'The network server sent an unexpected response. Try again later.',
+  simulation_failed: 'The contract would fail with the current chain state. Nothing was sent.',
   tx_rejected: 'The network rejected this transfer. Nothing was sent.',
   tx_expired: 'This transfer expired. Review it again.',
   tx_not_sent: 'Could not check this transfer with the network. Nothing was sent. Try again.',

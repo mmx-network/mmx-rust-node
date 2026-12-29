@@ -90,6 +90,10 @@ export function TransactionReview({
   const single = outputs.length === 1 && !calls.length && !tx.deploy ? outputs[0] : null;
   const deposit = calls.length === 1 && !outputs.length && !tx.deploy && calls[0]?.__type === 'mmx.operation.Deposit' ? calls[0] : null;
   const outgoing = prepared ? transactionFunds(prepared, account.addresses).outgoing : new Map<string, bigint>();
+  const simulation = prepared?.simulation;
+  for (const { contract, amount } of simulation?.spent ?? []) {
+    outgoing.set(contract, (outgoing.get(contract) ?? 0n) + BigInt(amount));
+  }
   const nativeNet = outgoing.get(NATIVE_CONTRACT) ?? 0n;
   const tokens = [...outgoing].filter(([contract, amount]) => contract !== NATIVE_CONTRACT && amount > 0n);
   const contractAction = calls.length > 0 || !!tx.deploy;
@@ -123,24 +127,43 @@ export function TransactionReview({
   );
   return (
     <div class={`connection__review${single ? ' connection__review--transfer' : ''}`} role="region" aria-label="Transaction details">
-      <div class="connection__amount-hero">
+      <div class={`connection__amount-hero${simulation?.received.length ? ' connection__amount-hero--exchange' : ''}`}>
         {prepared ? (
           <>
-            <span class="connection__eyebrow">Expected spend</span>
-            {tokens.map(([contract, amount]) => (
-              <div key={contract} class="connection__large-amount">
-                <Money value={amount} contract={contract} prepared={prepared} decimals={decimals} />
-                <div class="connection__token">
-                  <Badge tone="warning">Unverified token</Badge>
-                  <AddressText address={contract} mode="short" />
+            <div class="connection__spent">
+              <span class="connection__eyebrow">Expected spend</span>
+              {tokens.map(([contract, amount]) => (
+                <div key={contract} class="connection__large-amount">
+                  <Money value={amount} contract={contract} prepared={prepared} decimals={decimals} />
+                  <div class="connection__token">
+                    <Badge tone="warning">Unverified token</Badge>
+                    <AddressText address={contract} mode="short" />
+                  </div>
                 </div>
+              ))}
+              <div class="connection__large-amount">
+                <Amount value={nativeNet + BigInt(simulation?.fee ?? prepared.fee)} decimals={decimals} symbol="MMX" size="xl" />
               </div>
-            ))}
-            <div class="connection__large-amount">
-              <Amount value={nativeNet + BigInt(prepared.fee)} decimals={decimals} symbol="MMX" size="xl" />
             </div>
+            {simulation && simulation.received.length > 0 && (
+              <div class="connection__received">
+                <span class="connection__eyebrow">Expected to receive</span>
+                {simulation.received.map(({ contract, amount }) => (
+                  <div key={contract}>
+                    <Money value={amount} contract={contract} prepared={prepared} decimals={decimals} />
+                    {contract !== NATIVE_CONTRACT && (
+                      <div class="connection__token">
+                        <Badge tone="warning">Unverified token</Badge>
+                        <AddressText address={contract} mode="short" />
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
             <span class="connection__eyebrow">
-              {contractAction ? 'Includes the base fee. Execution may cost extra.' : 'Includes the network fee'}
+              {simulation ? 'Includes estimated network and execution fees' :
+                contractAction ? 'Simulation unavailable. Includes only the base fee.' : 'Includes the network fee'}
             </span>
           </>
         ) : single || deposit ? (
@@ -278,6 +301,11 @@ export function TransactionReview({
                 <KeyValue label="Base network fee">
                   <Amount value={BigInt(prepared.fee)} decimals={decimals} symbol="MMX" />
                 </KeyValue>
+                {simulation && (
+                  <KeyValue label="Estimated execution fee">
+                    <Amount value={BigInt(simulation.fee) - BigInt(prepared.fee)} decimals={decimals} symbol="MMX" />
+                  </KeyValue>
+                )}
                 <KeyValue label="Maximum network fee">
                   <Amount value={BigInt(prepared.maxFee)} decimals={decimals} symbol="MMX" />
                 </KeyValue>
