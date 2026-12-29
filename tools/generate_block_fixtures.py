@@ -6,6 +6,8 @@ import shlex
 import subprocess
 import tempfile
 
+from native_transactions import transaction_reference
+
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--source', type=pathlib.Path, default=pathlib.Path.home() / 'workspace/mmx-node')
 parser.add_argument('--build', type=pathlib.Path)
@@ -27,9 +29,8 @@ def section(text, start, end):
     return text[text.index(start):text.index(end, text.index(start))]
 
 
-tx_methods = section(native, 'void Node::execute(\tstd::shared_ptr<const Transaction>', '\nvoid Node::validate_diff_adjust')
 foundation = (root / 'tools/reference_transactions.cpp').read_text().split('std::vector<Spec> cases()')[0]
-foundation = foundation.replace('// MMX_NATIVE_VALIDATION', tx_methods.replace('Node::', 'ReferenceNode::'))
+foundation = transaction_reference(foundation, native)
 needle = 'std::unordered_map<addr_t,std::vector<hash_t>> mutate_map;'
 foundation = foundation.replace(needle, needle + '''
         std::map<addr_t,std::set<addr_t>> wait_map;

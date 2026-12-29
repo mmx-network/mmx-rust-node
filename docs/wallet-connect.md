@@ -136,16 +136,30 @@ signing, arbitrary hash signing, signed transaction bytes or private keys.
 `gasLimit` is an unsigned 32-bit execution-cost budget, default 5,000,000.
 The first review shows the requested amounts before fees, recipients, memos
 and contract actions. Confirmation highlights **Expected spend** for each
-currency. The wallet subtracts outputs returning to its own addresses from
-the funded inputs and adds the base network fee in MMX. Contract execution
-may cost extra. The wallet does not simulate contract balance or ownership
-changes before approval.
+currency. The wallet deducts change returning to its own addresses. Plain
+transfers include the locally calculated network fee.
+
+For contract calls and deployments, continuing to confirmation sends the
+funded transaction without signatures or the signed content hash to
+`POST /transaction/simulate` on the configured RPC. This reveals the request,
+including addresses, arguments and memos, to that server before **Send now**.
+The node runs the transaction against its current state and discards the
+changes. The popup includes the estimated execution fee in MMX and shows
+**Expected to receive** separately for payouts to wallet addresses. Token
+identities use contract addresses. Unknown amounts are shown in atomic units.
+The estimate depends on the RPC and the current state. It cannot guarantee a
+payout or enforce a minimum received amount.
+
+A failed simulation blocks confirmation. With a legacy node returning HTTP
+404, 405 or 501, the wallet labels the estimate as base fee only and omits
+predicted payouts. It never sends a signed transaction to obtain a preview.
 
 Expand **Details** to inspect arguments, deployment data, funding sources,
-the base fee, the maximum network fee, the maximum MMX total and expiry.
-The fee payer must cover the maximum fee (static cost plus execution budget,
-scaled by the fee ratio). Signatures stay private until approval. After
-approval, a node dry run must succeed within the maximum before broadcast.
+the base and estimated execution fees, maximum fee, maximum MMX total and
+expiry. The fee payer must cover the maximum fee (static cost plus execution
+budget, scaled by the fee ratio). After approval the wallet rechecks balances
+and runs signed validation. Execution must succeed within the maximum before
+broadcast.
 Submission returns `{ txid }`;
 confirmation must be followed separately.
 

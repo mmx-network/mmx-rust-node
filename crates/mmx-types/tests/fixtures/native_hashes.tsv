@@ -179,6 +179,8 @@ mmx.Node.read_storage_var	16d0361bcb359c2f	c1eb698909ec56e7
 mmx.Node.read_storage_var.return	aaa6685b20943467	18923231c38952a6
 mmx.Node.revert_sync	8c1cc38a7a8a6c1d	98a352c8989e46fb
 mmx.Node.revert_sync.return	3962a4b86b203e0a	e647bf22bec5a2dd
+mmx.Node.simulate	8f93c8f1624905ed	798c0a008ff91b71
+mmx.Node.simulate.return	c63aec6daacfa368	e35f11f2e4fda602
 mmx.Node.start_sync	6c5be8aeb25ef3c8	4dd801a35570131c
 mmx.Node.start_sync.return	e75b8e6a62d7e744	990ff8389f58e786
 mmx.Node.validate	095dbbd65f36b618	cbfd5553a1d05472

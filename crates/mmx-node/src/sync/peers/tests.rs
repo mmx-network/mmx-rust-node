@@ -317,8 +317,11 @@ fn healthy_three_peer_pool_refills_to_eight_without_waiting_for_slow_connections
     assert_eq!(pool.ids().into_iter().collect::<BTreeSet<_>>().len(), 8);
     // Losing one connection must also trigger refill, despite remaining well
     // above the minimum needed for independent content observations.
-    pool.peers[0].active = false;
+    // Disconnect a newly added idle peer. The original peers can still own
+    // in-flight requests and keep their slots until those requests finish.
+    pool.peers.last_mut().unwrap().active = false;
     pool.remove_failed();
+    assert_eq!(pool.peers.len(), MAX_PEERS - 1);
     connected.retain(|id, _| pool.ids().contains(id));
     let worker_blocks = blocks.clone();
     let worker_events = events.clone();

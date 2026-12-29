@@ -103,6 +103,22 @@ export class RpcHttp {
     return { text, value: parseJson(text) };
   }
 
+  /** Only the stripped review object is eligible for a pre-approval request. */
+  async simulate(review: Record<string, unknown>): Promise<Reply | null> {
+    if ('solutions' in review || 'content_hash' in review || review.exec_result != null) throw new BackendError('invalid_argument');
+    let unsupported = false;
+    try {
+      const text = await this.request('/transaction/simulate', JSON.stringify(review), (status, reason) => {
+        unsupported = status === 404 || status === 405 || status === 501;
+        return refusal(status, reason);
+      });
+      return { text, value: parseJson(text) };
+    } catch (error) {
+      if (unsupported) return null;
+      throw error;
+    }
+  }
+
   /**
    * POST /transaction/validate: the node's dry run of a confirmed transfer,
    * sent right before its broadcast. A refusal rejects as for broadcast.

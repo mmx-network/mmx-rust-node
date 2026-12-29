@@ -335,3 +335,45 @@ fn fee_rounding_and_overflow_boundaries() {
     assert!(fee_to_cost(u64::MAX, 1).is_err());
     assert!(fee_to_cost(1, 0).is_err());
 }
+
+#[test]
+fn unsigned_estimates_match_signed_execution_without_writes() {
+    let mut checked = 0;
+    for line in include_str!("fixtures/transactions.jsonl").lines() {
+        let seed: Value = serde_json::from_str(line).unwrap();
+        let name = seed["name"].as_str().unwrap();
+        if !matches!(
+            name,
+            "transfer_v1"
+                | "user_call_v1"
+                | "send_v1"
+                | "mint_v1"
+                | "write_v1"
+                | "write_then_fail_v1"
+                | "deposit_7_v1"
+                | "child_v1"
+                | "constructor_v1"
+        ) {
+            continue;
+        }
+        let mut tx = record(&seed["tx"]);
+        let ctx = context(&seed, &tx);
+        let mut storage = StorageDb::memory();
+        setup(&mut storage, &seed, 1);
+        let signed = transaction::prepare(&mut storage, &ctx, &tx)
+            .unwrap()
+            .result()
+            .to_record();
+        assert!(transaction::simulate(&storage, &ctx, &tx).is_err());
+        tx.fields
+            .insert("solutions".into(), mmx_consensus::Value::Sequence(vec![]));
+        for _ in 0..2 {
+            let receipt = transaction::simulate(&storage, &ctx, &tx).unwrap();
+            assert_eq!(receipt.to_record(), signed, "{name}");
+            assert!(!storage.database().has_pending());
+        }
+        assert!(transaction::prepare(&mut storage, &ctx, &tx).is_err());
+        checked += 1;
+    }
+    assert_eq!(checked, 9);
+}

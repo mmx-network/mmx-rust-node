@@ -93,6 +93,7 @@ enum Route {
     Transaction,
     Transactions,
     Supply,
+    Simulate,
     Validate,
     Broadcast,
     Storage,
@@ -132,6 +133,7 @@ impl Route {
             "/transaction" => Self::Transaction,
             "/transactions" => Self::Transactions,
             "/supply" => Self::Supply,
+            "/transaction/simulate" => Self::Simulate,
             "/transaction/validate" => Self::Validate,
             "/transaction/broadcast" => Self::Broadcast,
             "/contract/storage" => Self::Storage,
@@ -498,22 +500,32 @@ impl Request<'_> {
                     .decimals;
                 amount(total, decimals)
             }
-            Route::Validate | Route::Broadcast => {
+            Route::Simulate | Route::Validate | Route::Broadcast => {
                 if body.is_empty() {
                     return Ok(Response::text(
                         400,
-                        "POST transaction/validate|broadcast {...}",
+                        "POST transaction/simulate|validate|broadcast {...}",
                     ));
                 }
                 let mut tx: Value = serde_json::from_slice(body)?;
                 tx["__type"] = json!("mmx.Transaction");
                 let tx = render::native(&tx, "mmx.Transaction", 0)?;
-                let result = self.call("validate", json!({"tx":tx}))?;
+                let action = if route == Route::Simulate {
+                    "simulate"
+                } else {
+                    "validate"
+                };
+                let result = self.call(action, json!({"tx":tx}))?;
                 if route == Route::Broadcast {
                     self.call("add_transaction", json!({"tx":tx,"pre_validate":false}))?;
                     return Ok(Response::text(200, ""));
                 }
-                self.context.render(&result)?
+                if route == Route::Simulate {
+                    self.currencies(&result)?;
+                    self.context.typed(&result, "mmx.exec_result_t", 0)?
+                } else {
+                    self.context.render(&result)?
+                }
             }
             _ => {
                 if let Some(response) = self.advanced(route, body)? {
@@ -621,6 +633,9 @@ pub(crate) fn respond(
                 Route::Forbidden => Response::text(403, "permission denied"),
                 _ => Response::text(404, "unknown WebAPI route"),
             });
+        }
+        if route == Route::Simulate && method != "POST" {
+            return Ok(Response::text(405, "simulation requires POST"));
         }
         let cacheable = matches!(method, "GET" | "HEAD")
             && !path.starts_with("/transaction/")

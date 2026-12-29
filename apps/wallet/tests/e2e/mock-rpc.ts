@@ -710,6 +710,22 @@ export class MockRpc {
       return a;
     };
     if (method === 'POST') {
+      if (path === '/transaction/simulate') {
+        const tx = JSON.parse(body);
+        if ('solutions' in tx || 'content_hash' in tx || tx.exec_result != null || !isAddress(tx.sender)) {
+          throw bad('simulation must be unsigned');
+        }
+        // Stand in for a contract returning a new token to the user in two payments.
+        const cost = tx.static_cost + 12000;
+        const payout = { address: tx.sender, contract: testAddress('payout'), symbol: 'GOLD', decimals: 2 };
+        return json({
+          did_fail: didFail, total_cost: cost, total_fee: Math.floor(cost * tx.fee_ratio / 1024), inputs: [],
+          outputs: didFail ? [] : [
+            { ...payout, amount: '125' }, { ...payout, amount: '175' },
+            { ...payout, address: testAddress('other-wallet'), amount: '9000' },
+          ],
+        });
+      }
       if (path === '/transaction/validate') {
         const result = this.validate(body);
         return json(didFail ? { ...result, did_fail: true, error: { __type: 'mmx.exec_error_t', code: 1, address: 0, operation: 0, line: null, message: 'failed' } } : result);

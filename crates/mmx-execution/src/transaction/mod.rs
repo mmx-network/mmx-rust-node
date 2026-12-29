@@ -318,6 +318,87 @@ pub(crate) fn build<S: Storage, V: Storage>(
     info: &mut ErrorInfo,
     cost: &mut u64,
 ) -> std::result::Result<(TransactionResult, TransactionBatch), ValidationError> {
+    evaluate(storage, execution, context, tx, info, cost, false)
+}
+
+/// Estimate an unsigned public-key wallet request against a read-only snapshot.
+/// No signing material is accepted and no committable batch escapes.
+pub fn simulate<S: Storage>(
+    storage: &S,
+    context: &TransactionContext,
+    request: &Record,
+) -> Result<TransactionResult, ValidationError> {
+    if request.name != "mmx.Transaction"
+        || !request.field("solutions")?.seq()?.is_empty()
+        || request.field("exec_result")?.optional()?.is_some()
+        || request.field("sender")?.optional()?.is_none()
+    {
+        return Err(static_error("expected unsigned transaction with sender"));
+    }
+    let mut tx = request.clone();
+    let cost = tx.calc_cost(&ValidationParams::from(&context.params))?;
+    tx.fields.insert("static_cost".into(), N::Uint(cost));
+    tx.fields.insert(
+        "content_hash".into(),
+        N::Bytes(tx.calc_hash(true, 0)?.to_vec()),
+    );
+    let (receipt, _) = evaluate(
+        storage,
+        storage,
+        context,
+        &tx,
+        &mut ErrorInfo::default(),
+        &mut 0,
+        true,
+    )?;
+    Ok(receipt)
+}
+
+fn preview_cost(
+    tx: &Record,
+    sender: Address,
+    params: &mmx::ChainParams,
+) -> Result<u64, ValidationError> {
+    // The wallet reuses one PubKey solution for each distinct signer.
+    let mut owners = BTreeSet::from([sender]);
+    for input in tx.field("inputs")?.seq()? {
+        let input = input.record()?;
+        if uint(input, "flags")? != 0 {
+            return Err(static_error("simulation requires public-key inputs"));
+        }
+        owners.insert(bytes(input.field("address")?)?);
+    }
+    for op in tx.field("execute")?.seq()? {
+        let op = op.record()?;
+        if !matches!(
+            op.name.as_str(),
+            "mmx.operation.Execute" | "mmx.operation.Deposit"
+        ) {
+            return Err(static_error("unsupported simulation operation"));
+        }
+        if let Some(user) = op.field("user")?.optional()? {
+            owners.insert(bytes(user)?);
+        }
+    }
+    if owners.len() > u16::MAX as usize {
+        return Err(static_error("too many signers"));
+    }
+    let cost = u128::from(uint(tx, "static_cost")?)
+        + owners.len() as u128 * u128::from(params.min_txfee_sign);
+    Ok(u32::try_from(cost)
+        .map_err(|_| static_error("static cost overflow"))?
+        .into())
+}
+
+fn evaluate<S: Storage, V: Storage>(
+    storage: &S,
+    execution: &V,
+    context: &TransactionContext,
+    tx: &Record,
+    info: &mut ErrorInfo,
+    cost: &mut u64,
+    preview: bool,
+) -> std::result::Result<(TransactionResult, TransactionBatch), ValidationError> {
     let p = &context.params;
     let validation = ValidationParams::from(p);
     if tx.name != "mmx.Transaction" || !tx.is_valid(&validation)? {
@@ -327,7 +408,19 @@ pub(crate) fn build<S: Storage, V: Storage>(
     if version != u32::from(context.height >= p.hardfork2_height) {
         return Err(static_error("invalid tx version"));
     }
-    *cost = uint(tx, "static_cost")?;
+    *cost = if preview {
+        preview_cost(
+            tx,
+            bytes(
+                tx.field("sender")?
+                    .optional()?
+                    .ok_or_else(|| static_error("missing sender"))?,
+            )?,
+            p,
+        )?
+    } else {
+        uint(tx, "static_cost")?
+    };
     if *cost > p.max_tx_cost {
         return Err(static_error("static_cost > max_tx_cost"));
     }
@@ -346,7 +439,15 @@ pub(crate) fn build<S: Storage, V: Storage>(
     if static_fee > max_fee {
         return Err(static_error("static transaction fee > max_fee_amount"));
     }
-    let sender = authorization::authorize_sender(tx)?;
+    let sender = if preview {
+        bytes(
+            tx.field("sender")?
+                .optional()?
+                .ok_or_else(|| static_error("missing sender"))?,
+        )?
+    } else {
+        authorization::authorize_sender(tx)?
+    };
     let mut balances = Balances {
         storage,
         values: BTreeMap::new(),
@@ -401,6 +502,7 @@ pub(crate) fn build<S: Storage, V: Storage>(
         &mut balances,
         &mut receipt,
         info,
+        preview,
     );
     *cost = receipt.total_cost;
     let (inputs, outputs, mut failed) = match body {
@@ -443,6 +545,9 @@ pub(crate) fn build<S: Storage, V: Storage>(
     } else {
         generated
     };
+    if preview {
+        return Ok((result, TransactionBatch::default()));
+    }
     let mut batch = if result.did_fail {
         TransactionBatch::default()
     } else {
@@ -468,6 +573,7 @@ fn run<S: Storage, V: Storage>(
     balances: &mut Balances<'_, S>,
     receipt: &mut Receipt,
     info: &mut ErrorInfo,
+    preview: bool,
 ) -> std::result::Result<(Vec<ExecutionInput>, Vec<Output>), ValidationError> {
     let p = &context.params;
     let validation = ValidationParams::from(p);
@@ -485,23 +591,25 @@ fn run<S: Storage, V: Storage>(
             info.code = Code::INSUFFICIENT_FUNDS.value;
             return Err(dynamic("insufficient funds"));
         }
-        let mut fetch_error = None;
-        let authorization = authorization::authorize_input(tx, index, |address| {
-            let result = fetch(storage, address, &mut receipt.total_cost, ctx.gas_limit, p)
-                .and_then(|d| {
-                    d.map(|d| Record::decode(&d.bytes).map_err(Into::into))
-                        .transpose()
-                });
-            result.map_err(|e| {
-                let message = e.to_string();
-                fetch_error = Some(e);
-                AuthError::Input(mmx_consensus::Error::Input(message))
-            })
-        });
-        if let Some(e) = fetch_error {
-            return Err(e);
+        if !preview {
+            let mut fetch_error = None;
+            let authorization = authorization::authorize_input(tx, index, |address| {
+                let result = fetch(storage, address, &mut receipt.total_cost, ctx.gas_limit, p)
+                    .and_then(|d| {
+                        d.map(|d| Record::decode(&d.bytes).map_err(Into::into))
+                            .transpose()
+                    });
+                result.map_err(|e| {
+                    let message = e.to_string();
+                    fetch_error = Some(e);
+                    AuthError::Input(mmx_consensus::Error::Input(message))
+                })
+            });
+            if let Some(e) = fetch_error {
+                return Err(e);
+            }
+            authorization?;
         }
-        authorization?;
         *balance.unwrap() -= input.amount;
         let value = amounts.entry(input.contract);
         *value = value.wrapping_add(input.amount);
@@ -615,6 +723,25 @@ fn run<S: Storage, V: Storage>(
             error: info,
         }
         .operation_authenticated(&call, contract, false, Some(limit), |vm| {
+            if preview {
+                // Charge the same user-contract lookup as the signed path.
+                if let Some(user) = call.user {
+                    match fetch(storage, &user, &mut vm.gas_used, vm.gas_limit, p) {
+                        Ok(None) => (),
+                        Ok(Some(_)) => {
+                            return Err(mmx_vm::Error::Contract(
+                                "simulation requires a public-key user".into(),
+                            ))
+                        }
+                        Err(error) => {
+                            let message = error.to_string();
+                            fetch_error = Some(error);
+                            return Err(mmx_vm::Error::Contract(message));
+                        }
+                    }
+                }
+                return Ok(());
+            }
             let result = authorization::authorize_operation_user(tx, index, |address| {
                 let result =
                     fetch(storage, address, &mut vm.gas_used, vm.gas_limit, p).and_then(|d| {

@@ -224,6 +224,7 @@ export const ERROR_CODES = [
   'rpc_http_error',
   'rpc_response_invalid',
   'tx_rejected',
+  'simulation_failed',
   'tx_expired',
   'tx_not_sent',
   'prepared_not_found',
