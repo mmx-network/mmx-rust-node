@@ -318,7 +318,7 @@ pub(crate) fn build<S: Storage, V: Storage>(
     info: &mut ErrorInfo,
     cost: &mut u64,
 ) -> std::result::Result<(TransactionResult, TransactionBatch), ValidationError> {
-    evaluate::<false, _, _>(storage, execution, context, tx, info, cost)
+    evaluate(storage, execution, context, tx, info, cost, false)
 }
 
 /// Estimate an unsigned public-key wallet request against a read-only snapshot.
@@ -342,13 +342,14 @@ pub fn simulate<S: Storage>(
         "content_hash".into(),
         N::Bytes(tx.calc_hash(true, 0)?.to_vec()),
     );
-    let (receipt, _) = evaluate::<true, _, _>(
+    let (receipt, _) = evaluate(
         storage,
         storage,
         context,
         &tx,
         &mut ErrorInfo::default(),
         &mut 0,
+        true,
     )?;
     Ok(receipt)
 }
@@ -389,13 +390,14 @@ fn preview_cost(
         .into())
 }
 
-fn evaluate<const PREVIEW: bool, S: Storage, V: Storage>(
+fn evaluate<S: Storage, V: Storage>(
     storage: &S,
     execution: &V,
     context: &TransactionContext,
     tx: &Record,
     info: &mut ErrorInfo,
     cost: &mut u64,
+    preview: bool,
 ) -> std::result::Result<(TransactionResult, TransactionBatch), ValidationError> {
     let p = &context.params;
     let validation = ValidationParams::from(p);
@@ -406,7 +408,7 @@ fn evaluate<const PREVIEW: bool, S: Storage, V: Storage>(
     if version != u32::from(context.height >= p.hardfork2_height) {
         return Err(static_error("invalid tx version"));
     }
-    *cost = if PREVIEW {
+    *cost = if preview {
         preview_cost(
             tx,
             bytes(
@@ -437,7 +439,7 @@ fn evaluate<const PREVIEW: bool, S: Storage, V: Storage>(
     if static_fee > max_fee {
         return Err(static_error("static transaction fee > max_fee_amount"));
     }
-    let sender = if PREVIEW {
+    let sender = if preview {
         bytes(
             tx.field("sender")?
                 .optional()?
@@ -490,7 +492,7 @@ fn evaluate<const PREVIEW: bool, S: Storage, V: Storage>(
         ..Default::default()
     };
     let shared = Shared(Rc::new(RefCell::new(Overlay::new(execution))));
-    let body = run::<PREVIEW, _, _>(
+    let body = run(
         storage,
         context,
         tx,
@@ -500,6 +502,7 @@ fn evaluate<const PREVIEW: bool, S: Storage, V: Storage>(
         &mut balances,
         &mut receipt,
         info,
+        preview,
     );
     *cost = receipt.total_cost;
     let (inputs, outputs, mut failed) = match body {
@@ -542,7 +545,7 @@ fn evaluate<const PREVIEW: bool, S: Storage, V: Storage>(
     } else {
         generated
     };
-    if PREVIEW {
+    if preview {
         return Ok((result, TransactionBatch::default()));
     }
     let mut batch = if result.did_fail {
@@ -560,7 +563,7 @@ fn evaluate<const PREVIEW: bool, S: Storage, V: Storage>(
     Ok((result, batch))
 }
 #[allow(clippy::too_many_arguments)]
-fn run<const PREVIEW: bool, S: Storage, V: Storage>(
+fn run<S: Storage, V: Storage>(
     storage: &S,
     context: &TransactionContext,
     tx: &Record,
@@ -570,6 +573,7 @@ fn run<const PREVIEW: bool, S: Storage, V: Storage>(
     balances: &mut Balances<'_, S>,
     receipt: &mut Receipt,
     info: &mut ErrorInfo,
+    preview: bool,
 ) -> std::result::Result<(Vec<ExecutionInput>, Vec<Output>), ValidationError> {
     let p = &context.params;
     let validation = ValidationParams::from(p);
@@ -587,7 +591,7 @@ fn run<const PREVIEW: bool, S: Storage, V: Storage>(
             info.code = Code::INSUFFICIENT_FUNDS.value;
             return Err(dynamic("insufficient funds"));
         }
-        if !PREVIEW {
+        if !preview {
             let mut fetch_error = None;
             let authorization = authorization::authorize_input(tx, index, |address| {
                 let result = fetch(storage, address, &mut receipt.total_cost, ctx.gas_limit, p)
@@ -719,7 +723,7 @@ fn run<const PREVIEW: bool, S: Storage, V: Storage>(
             error: info,
         }
         .operation_authenticated(&call, contract, false, Some(limit), |vm| {
-            if PREVIEW {
+            if preview {
                 // Charge the same user-contract lookup as the signed path.
                 if let Some(user) = call.user {
                     match fetch(storage, &user, &mut vm.gas_used, vm.gas_limit, p) {

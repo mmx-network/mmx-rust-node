@@ -40,7 +40,10 @@ struct ReferenceNode {
     }
     std::shared_ptr<const Contract> get_contract_for_ex(const addr_t& a,uint64_t* cost=nullptr,uint64_t limit=UINT64_MAX)const{if(auto c=get_contract_ex(a,cost,limit))return c;auto p=contract::PubKey::create();p->address=a;return p;}
     template<class T>std::shared_ptr<const T> get_contract_as(const addr_t& a,uint64_t* cost=nullptr,uint64_t limit=UINT64_MAX)const{return std::dynamic_pointer_cast<const T>(get_contract_ex(a,cost,limit));}
+    std::shared_ptr<const exec_result_t> evaluate(std::shared_ptr<const Transaction>,std::shared_ptr<const execution_context_t>,bool preview)const;
+    // Allow fixture generation with both the original and preview-aware node.
     void execute(std::shared_ptr<const Transaction>,std::shared_ptr<const execution_context_t>,std::shared_ptr<const operation::Execute>,std::shared_ptr<const Contract>,const addr_t&,std::vector<txout_t>&,std::map<std::pair<addr_t,addr_t>,uint128>&,std::shared_ptr<vm::StorageCache>,uint64_t&,exec_error_t&,bool)const;
+    void execute(std::shared_ptr<const Transaction>,std::shared_ptr<const execution_context_t>,std::shared_ptr<const operation::Execute>,std::shared_ptr<const Contract>,const addr_t&,std::vector<txout_t>&,std::map<std::pair<addr_t,addr_t>,uint128>&,std::shared_ptr<vm::StorageCache>,uint64_t&,exec_error_t&,bool is_init,bool preview)const;
     void execute(std::shared_ptr<const Transaction>,std::shared_ptr<const execution_context_t>,std::shared_ptr<const contract::Executable>,std::vector<txout_t>&,std::map<std::pair<addr_t,addr_t>,uint128>&,std::shared_ptr<vm::StorageCache>,std::shared_ptr<vm::Engine>,const std::string&,exec_error_t&,bool,const std::function<void(std::shared_ptr<vm::Engine>)>&)const;
     std::shared_ptr<const exec_result_t> validate(std::shared_ptr<const Transaction>,std::shared_ptr<const execution_context_t>)const;
 };
