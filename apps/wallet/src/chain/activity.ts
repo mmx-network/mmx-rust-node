@@ -195,31 +195,42 @@ export function compareItems(a: ActivityItem, b: ActivityItem): number {
   return (b.height ?? 0) - (a.height ?? 0) || b.timeMs - a.timeMs || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
 }
 
-export function matchesFilter(item: ActivityItem, filter: ActivityFilter): boolean {
-  switch (filter.kind) {
-    case 'received':
-      if (item.kind !== 'received') return false;
-      break;
-    case 'sent':
-      if (item.kind !== 'sent' && item.kind !== 'fee') return false;
-      break;
-    case 'rewards':
-      if (item.kind !== 'reward') return false;
-      break;
-    default:
-      break;
-  }
+/** Keep the whole transaction, but lead with the asset that matched the filter. */
+function filteredItem(item: ActivityItem, filter: ActivityFilter): ActivityItem | undefined {
+  let primary = item.primary;
   if (filter.contract) {
-    const involved =
-      item.amounts.some((a) => a.contract === filter.contract) || (filter.contract === NATIVE_CONTRACT && item.fee > 0n);
-    if (!involved) return false;
+    const selected = item.amounts.find((a) => a.contract === filter.contract);
+    if (selected) primary = selected;
+    // Paying the fee involves MMX, but never counts as receiving MMX.
+    else if (filter.contract !== NATIVE_CONTRACT || item.fee <= 0n || filter.kind === 'received') return undefined;
+  } else if (filter.kind === 'received' && item.kind === 'sent') {
+    // A swap is a single item in All, but also belongs in Received.
+    primary = item.amounts.find((a) => a.native && a.amount > 0n) ?? item.amounts.find((a) => a.amount > 0n);
+    if (!primary) return undefined;
   }
-  return true;
+
+  let kind = item.kind;
+  if (primary && (kind === 'sent' || kind === 'received')) {
+    kind = primary.amount > 0n ? 'received' : 'sent';
+  }
+  if (filter.kind === 'received' && kind !== 'received') return undefined;
+  if (filter.kind === 'sent' && kind !== 'sent' && kind !== 'fee') return undefined;
+  if (filter.kind === 'rewards' && kind !== 'reward') return undefined;
+  return primary === item.primary ? item : { ...item, primary, kind };
+}
+
+export function matchesFilter(item: ActivityItem, filter: ActivityFilter): boolean {
+  return filteredItem(item, filter) !== undefined;
 }
 
 export function filterItems(items: readonly ActivityItem[], filter: ActivityFilter): ActivityItem[] {
   if (filter.kind === 'all' && !filter.contract) return items.slice();
-  return items.filter((i) => matchesFilter(i, filter));
+  const result: ActivityItem[] = [];
+  for (const item of items) {
+    const match = filteredItem(item, filter);
+    if (match) result.push(match);
+  }
+  return result;
 }
 
 /** A locally tracked send as an activity item. */

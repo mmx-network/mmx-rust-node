@@ -7,6 +7,7 @@ import {
   activityLoadingMore,
   chainError,
   clock,
+  filteredActivity,
   groupByDay,
   historyLoaded,
   loadMoreActivity,
@@ -240,7 +241,11 @@ export default function ActivityScreen() {
         </div>
       ) : null}
       {content}
-      <ActivityDetailSheet itemKey={selectedKey} onClose={close} />
+      <ActivityDetailSheet
+        itemKey={selectedKey}
+        selectedItem={selectedKey ? filteredActivity.value.find((item) => item.key === selectedKey) : undefined}
+        onClose={close}
+      />
     </Page>
   );
 }

@@ -169,6 +169,42 @@ describe('filters', () => {
     expect(filterItems(items, { kind: 'all', contract: NATIVE_CONTRACT })).toHaveLength(5);
     expect(filterItems(items, { kind: 'received', contract: NATIVE_CONTRACT })).toHaveLength(1);
   });
+
+  it('shows a swap by the selected asset or direction without changing the original transaction', () => {
+    const swap = one([
+      r('SPEND', 1_000_000n),
+      r('RECEIVE', 100_000n, { contract: FAKE, symbol: 'CBILL', decimals: 0 }),
+      r('TXFEE', 140_506n),
+    ]);
+    const [receipt] = filterItems([swap], { kind: 'all', contract: FAKE });
+    expect(receipt).toMatchObject({
+      key: swap.key, kind: 'received', fee: 140_506n,
+      primary: { contract: FAKE, amount: 100_000n, verified: false },
+    });
+    expect(receipt!.amounts).toBe(swap.amounts);
+    expect(receipt!.amounts).toContain(receipt!.primary);
+    expect(filterItems([swap], { kind: 'received', contract: null })).toEqual([receipt]);
+    expect(filterItems([swap], { kind: 'received', contract: FAKE })).toEqual([receipt]);
+    expect(filterItems([swap], { kind: 'sent', contract: FAKE })).toEqual([]);
+    expect(filterItems([swap], { kind: 'received', contract: NATIVE_CONTRACT })).toEqual([]);
+    expect(filterItems([swap], { kind: 'sent', contract: NATIVE_CONTRACT })).toEqual([swap]);
+    expect(swap).toMatchObject({ kind: 'sent', primary: { amount: -1_000_000n } });
+  });
+
+  it('distinguishes received MMX from an MMX fee on a token receipt', () => {
+    const swap = one([r('SPEND', 5n, { contract: TOKEN }), r('RECEIVE', 9n), r('TXFEE', 1n)]);
+    const receipt = one([r('RECEIVE', 5n, { contract: TOKEN }), r('TXFEE', 1n)]);
+    const received = filterItems([swap, receipt], { kind: 'received', contract: NATIVE_CONTRACT });
+    expect(received).toHaveLength(1);
+    expect(received[0]).toMatchObject({ kind: 'received', primary: { amount: 9n, native: true } });
+    expect(filterItems([swap], { kind: 'sent', contract: TOKEN })).toEqual([swap]);
+  });
+
+  it('uses the net amount of a secondary token even when both assets were sent', () => {
+    const payment = one([r('SPEND', 5n), r('SPEND', 9n, { contract: TOKEN }), r('RECEIVE', 2n, { contract: TOKEN })]);
+    expect(filterItems([payment], { kind: 'sent', contract: TOKEN })[0]?.primary).toMatchObject({ contract: TOKEN, amount: -7n });
+    expect(filterItems([payment], { kind: 'received', contract: null })).toEqual([]);
+  });
 });
 
 describe('pending sends', () => {

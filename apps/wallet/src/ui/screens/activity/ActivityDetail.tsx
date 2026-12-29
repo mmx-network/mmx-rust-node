@@ -51,6 +51,8 @@ import './activity.css';
 export interface ActivityDetailSheetProps {
   /** Key of the item to show; null = closed. */
   itemKey: string | null;
+  /** Use the same primary amount as the filtered row, when opened from Activity. */
+  selectedItem?: ActivityItem;
   onClose: () => void;
 }
 
@@ -247,10 +249,10 @@ function Details({ item, onSave, saved }: PartyProps) {
  * Details of one activity item: a side panel on desktop, a bottom sheet on
  * phones. Includes "Save to contacts" for unknown counterparties.
  */
-export function ActivityDetailSheet({ itemKey, onClose }: ActivityDetailSheetProps) {
+export function ActivityDetailSheet({ itemKey, selectedItem, onClose }: ActivityDetailSheetProps) {
   const [saveAddress, setSaveAddress] = useState<string | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
-  const item = itemKey ? activityItem(itemKey) : undefined;
+  const item = selectedItem ?? (itemKey ? activityItem(itemKey) : undefined);
   const txid = item && item.kind !== 'reward' ? item.txid : null;
 
   useEffect(() => {

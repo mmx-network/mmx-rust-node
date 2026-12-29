@@ -278,6 +278,43 @@ test('shows why a transfer cannot be sent', async ({ page, rpc, consoleGuard }) 
   expect(await rpc.broadcasts()).toHaveLength(0);
 });
 
+test('activity shows the received token side of a mixed transaction in the list and details', async ({ page, rpc }) => {
+  const contract = testAddress('cbill');
+  await rpc.token(contract, 'CBILL', { decimals: 0 });
+  // Include the payment and fee in the same history group as the token receipt.
+  await page.route('**/address/history?*', async (route) => {
+    const response = await route.fetch();
+    const rows = await response.json();
+    const receipt = rows.find((row: { contract: string }) => row.contract === contract);
+    if (receipt) {
+      const native = { ...receipt, contract: NATIVE, symbol: 'MMX', is_native: true, decimals: 6 };
+      rows.push({ ...native, type: 'SPEND', amount: '1000000' }, { ...native, type: 'TXFEE', amount: '140506' });
+    }
+    await route.fulfill({ response, json: rows });
+  });
+  await openFundedWallet(page, (address) => rpc.fund({ address, contract, amount: '100000' }));
+  await goTo(page, 'Activity');
+  const asset = page.getByRole('combobox', { name: 'Asset' });
+  const row = page.locator('.activity-row');
+  await asset.selectOption(contract);
+  await expect(row).toContainText('Received');
+  await expect(row).toContainText('Unverified token');
+  await expect(row.locator('.activity-row__amount')).toHaveText(/\+100,000\s*CBILL/u);
+  await page.getByRole('radio', { name: 'Received' }).click();
+  await row.click();
+  const detail = page.getByRole('dialog', { name: 'Received' });
+  await expect(detail.locator('.activity-detail__amount')).toHaveText(/\+100,000\s*CBILL/u);
+  await expect(detail.locator('.activity-detail__more')).toHaveText(/−1\s*MMX/u);
+  await expect(detail).toContainText('0.140506');
+  await expect(detail).toContainText('Unverified token');
+  await page.keyboard.press('Escape');
+  await page.getByRole('radio', { name: 'Sent' }).click();
+  await expect(row).toHaveCount(0);
+  await asset.selectOption(NATIVE);
+  await expect(row).toContainText('Sent');
+  await expect(row.locator('.activity-row__amount')).toHaveText(/−1\s*MMX/u);
+});
+
 test('shows received transfers with their sender', async ({ page, rpc }) => {
   await page.clock.install();
   const sender = testAddress('e2e-erin');
