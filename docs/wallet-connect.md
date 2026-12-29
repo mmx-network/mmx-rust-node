@@ -209,7 +209,7 @@ Keep a main wallet tab open to retain the timed session. If no wallet tab is
 available, a popup can still unlock locally; closing that popup purges its keys
 and the next request needs another unlock. If a selected tab stops responding during unlock, the request fails; no second
 signing session is opened automatically. Physical mobile suspension is
-still browser-dependent. The SDK requests a 480 × 800 content window; simple
+still browser-dependent. The SDK requests a 600 × 800 content window. Simple
 transfers (including a short memo) fit with approval controls visible. Longer
 contract details and smaller screens can scroll.
 

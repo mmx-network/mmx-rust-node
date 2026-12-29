@@ -2107,8 +2107,9 @@ relay; only ephemeral ciphertext crosses the same-origin channel. Temporary
 encoded plaintext buffers are overwritten; browser/JavaScript memory reclamation
 is not a guarantee of zeroization for transient strings. Closed/unreachable
 main tabs cannot retain this session; a genuinely cold popup still purges on
-close. A 480 × 800 default and compact transfer rows remove scrolling for a
-simple transfer, including a short memo, without hiding the maximum fee.
+close. Compact transfer rows keep a simple transfer, a short memo and the
+maximum fee visible without scrolling even at the previous 480 × 800 size.
+The SDK now requests 600 × 800 so a full contract address fits on one line.
 
 Evidence: 549 unit tests pass, including credential round-trip, ciphertext
 tampering, recipient/context changes and non-extractable private keys. The

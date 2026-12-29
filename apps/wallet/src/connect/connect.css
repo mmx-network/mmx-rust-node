@@ -15,8 +15,11 @@
   overflow-y: auto;
   overscroll-behavior: contain;
 }
+.connection .focus-layout__content,
+.connection__footer {
+  max-width: 560px;
+}
 .connection .focus-layout__content {
-  max-width: 480px;
   margin-block: 0;
 }
 .connection .focus-layout__footer {
@@ -308,7 +311,6 @@
 }
 
 .connection__footer {
-  max-width: 480px;
   margin-inline: auto;
   display: grid;
   gap: var(--s2);

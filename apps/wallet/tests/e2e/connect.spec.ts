@@ -147,6 +147,13 @@ test('connecting, sending and rejecting each use one new popup and close it', as
   await expect(popup.getByRole('heading', { name: 'Review transaction' })).toBeVisible();
   await expect(popup.getByText('Deposit to contract', { exact: true })).toBeVisible();
   await expect(popup.locator('.connection__deposit')).toContainText('1');
+  await popup.evaluate(() => document.fonts.ready);
+  const contract = popup.locator('.connection__call .address--full');
+  await expect(contract).toHaveText(CONTRACT);
+  const rows = await contract.locator('.address__chunk').evaluateAll(chunks =>
+    new Set(chunks.map(chunk => chunk.getBoundingClientRect().top)).size
+  );
+  expect(rows).toBe(1);
   await expect(popup.locator('pre')).toHaveCount(0);
   await expect(popup.getByText('__type', { exact: false })).toHaveCount(0);
   await capture(popup, 'connection-contract-preview');
