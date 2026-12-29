@@ -156,6 +156,10 @@
   padding: var(--s5);
   border-bottom: 1px solid var(--border);
 }
+.connection__large-amount .amount__number {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .connection__large-amount .amount {
   font-size: clamp(1.8rem, 6vw, 2.2rem);
   font-weight: var(--weight-semibold);
@@ -256,15 +260,19 @@
 .connection__number {
   font-variant-numeric: tabular-nums;
 }
-.connection__cost {
-  padding: var(--s3) var(--s5);
-  background: var(--surface-2);
+.connection__call-details {
+  display: grid;
+  gap: var(--s2);
+  padding-bottom: var(--s3);
+  border-bottom: 1px solid var(--border);
 }
-.connection__cost .kv__row {
-  padding-block: var(--s2);
+.connection__large-amount {
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
-.connection__cost .kv__label {
-  font-size: var(--text-sm);
+.connection__large-amount .connection__token {
+  justify-content: center;
+  margin-top: var(--s1);
 }
 .connection__notice {
   padding: var(--s4) var(--s5);
@@ -315,27 +323,14 @@
   display: grid;
   gap: var(--s2);
 }
-.connection__approval-fee {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  gap: var(--s3);
-  padding-bottom: var(--s1);
-}
-.connection__approval-fee .amount {
-  font-weight: var(--weight-semibold);
-}
-
 /* A simple transfer fits the default approval window, including its fee and controls. */
 .connection__review--transfer .connection__amount-hero {
-  padding: var(--s1) var(--s4);
+  padding: var(--s3) var(--s4);
   gap: var(--s1);
 }
 .connection__review--transfer .connection__transfer { padding: var(--s4); gap: var(--s2); }
 .connection__review--transfer .connection__recipient { gap: var(--s2); }
 .connection__review--transfer .connection__recipient > .address { padding: var(--s2) var(--s3); }
-.connection__review--transfer .connection__cost { padding: var(--s2) var(--s4); }
-.connection__review--transfer .connection__cost .kv__row { padding-block: var(--s1); }
 .connection__account { padding: var(--s3) var(--s4); }
 
 .connection__network {

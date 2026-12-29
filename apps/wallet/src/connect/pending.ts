@@ -3,7 +3,7 @@ import { NATIVE_CONTRACT } from '../lib/address';
 import { object, type PreparedTransaction } from './protocol';
 /** Gross inputs remain reserved; known change back to this wallet is deducted
  * only from the displayed outgoing estimate, never from the spend reservation. */
-export function customPending(p: PreparedTransaction, walletId: string, own: readonly string[], uncertain = false): PendingTx {
+export function transactionFunds(p: PreparedTransaction, own: readonly string[]) {
   const reserved = new Map<string, bigint>();
   const outgoing = new Map<string, bigint>();
   for (const input of p.transaction.inputs as Array<{ contract: string; amount: string }>) {
@@ -13,6 +13,11 @@ export function customPending(p: PreparedTransaction, walletId: string, own: rea
   for (const output of p.transaction.outputs as Array<{ address: string; contract: string; amount: string }>) {
     if (own.includes(output.address)) outgoing.set(output.contract, (outgoing.get(output.contract) ?? 0n) - BigInt(output.amount));
   }
+  return { reserved, outgoing };
+}
+
+export function customPending(p: PreparedTransaction, walletId: string, own: readonly string[], uncertain = false): PendingTx {
+  const { reserved, outgoing } = transactionFunds(p, own);
   const first = (p.transaction.outputs as unknown[])[0] ?? (p.transaction.execute as unknown[])[0];
   return {
     txid: p.txid,

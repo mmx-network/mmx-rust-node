@@ -12,7 +12,6 @@ import { markActivity, startIdleLock } from '../state/idle';
 import { applyAppearance } from '../styles';
 import {
   AddressText,
-  Amount,
   Banner,
   Button,
   Card,
@@ -416,14 +415,6 @@ export function ConnectApp() {
       footer={
         ready && flow && !completed && !access ? (
           <div class="connection__footer">
-            {prepared ? (
-              <div class="connection__approval-fee">
-                <Text size="sm" tone="muted">
-                  Maximum network fee
-                </Text>
-                <Amount value={BigInt(prepared.maxFee)} decimals={prepared.decimals} symbol="MMX" />
-              </div>
-            ) : null}
             <div class="connection__actions">
               <Button disabled={busy} onClick={cancel}>
                 {flow.action === 'connect' ? 'Cancel' : 'Reject'}
