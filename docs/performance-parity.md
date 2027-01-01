@@ -2150,8 +2150,9 @@ representative contract execution on a real public node remain unmeasured.
 The website SDK now opens one popup per connect or transaction action and closes
 it on completion, rejection, cancellation, timeout or denial. The public
 connection survives a completed popup via a random origin-bound grant, capped
-at 32 grants and one hour. Stored grants contain only public account metadata;
-all signing/unlock material stays in the existing wallet vault. Blocking or
+at 32 grants. New grants last up to 90 days. Earlier one-hour grants keep
+their original expiry. Stored grants contain only public account metadata.
+All signing/unlock material stays in the existing wallet vault. Blocking or
 disabling removes grants. A cold popup unlock is purged on close, while a warm
 main wallet continues signing across separate requests. Closing a popup after
 submission begins reports an uncertain outcome rather than a false rejection.

@@ -194,10 +194,12 @@ it for approval, and communicates with wallet tabs over a separate same-origin
 There is no wallet-server relay, session cookie or remote signing session.
 
 A successful connection returns a random, origin-bound grant to the SDK. The
-wallet stores up to 32 public grants for one hour so a subsequent popup can
-identify the approved account. Grants contain only origin, public account,
-wallet name and expiry; they cannot unlock or spend. Their IDs travel in the
-origin-checked handshake, never in the URL. The SDK keeps its grant in memory
+wallet stores up to 32 public grants so a subsequent popup can identify the
+approved account. New grants expire 90 days after connection. Activity does
+not renew them, and existing grants keep their original expiry. Grants
+contain only origin, public account, wallet name and expiry. They cannot
+unlock or spend. Their IDs travel in the origin-checked handshake, never in
+the URL. The SDK keeps its grant in memory
 and drops it on disconnect/navigation. Blocking a site or disabling website
 connections removes stored grants, so re-enabling requires fresh connection
 consent. The grant never substitutes for per-transaction approval.

@@ -6,7 +6,8 @@ import { normalizeAddress } from '../lib/address';
 import { origin, object, randomToken, token, type Account } from './protocol';
 
 export const WEBSITE_SESSIONS_KEY = 'mmx-wallet/website-sessions/v1';
-export const WEBSITE_SESSION_TTL = 60 * 60_000;
+export const WEBSITE_SESSION_DAYS = 90;
+export const WEBSITE_SESSION_TTL = WEBSITE_SESSION_DAYS * 86_400_000;
 const MAX_SESSIONS = 32;
 export interface WebsiteSession {
   id: string;

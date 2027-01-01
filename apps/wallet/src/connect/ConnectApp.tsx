@@ -29,7 +29,7 @@ import { FocusLayout } from '../ui/shell/FocusLayout';
 import { AuthorizationDialog } from '../ui/screens/unlock/AuthorizationDialog';
 import { WalletClient } from './client';
 import { startWalletHost } from './host';
-import { WebsiteSessions, type WebsiteSession } from './sessions';
+import { WebsiteSessions, WEBSITE_SESSION_DAYS, type WebsiteSession } from './sessions';
 import { publicAccount } from './account';
 import { TransactionReview } from './TransactionReview';
 import {
@@ -461,7 +461,7 @@ export function ConnectApp() {
         ) : null}
         <div class="connection__heading">
           <Heading level={1}>{completed ? 'Request complete' : title}</Heading>
-          {flow?.action === 'connect' && !completed ? <Text tone="muted">Choose the wallet you want to connect.</Text> : null}
+          {flow?.action === 'connect' && !completed ? <Text tone="muted">Choose a wallet to connect for up to {WEBSITE_SESSION_DAYS} days.</Text> : null}
         </div>
         {!valid ? <Banner tone="info">Open this page from a website’s Connect wallet button.</Banner> : null}
         {valid && (!ready || !flow) ? (

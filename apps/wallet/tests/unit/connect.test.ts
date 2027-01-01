@@ -3,7 +3,7 @@ import { sanitizeSettings } from '../../src/lib/appstate';
 import { websiteAccess, websiteOrigin } from '../../src/lib/websites';
 import { boundedJson, envelope, messageRequest, transactionRequest } from '../../src/connect/protocol';
 import { connect } from '../../src/connect/sdk';
-import { WebsiteSessions, WEBSITE_SESSION_TTL } from '../../src/connect/sessions';
+import { WebsiteSessions, WEBSITE_SESSIONS_KEY, WEBSITE_SESSION_TTL } from '../../src/connect/sessions';
 import { memoryStorage } from '../../src/backend/web/memory-storage';
 import { testAddress } from '../e2e/mock-rpc';
 
@@ -69,6 +69,23 @@ describe('website permissions and message bounds', () => {
 
 describe('public website connection grants', () => {
   const account = { ...ACCOUNT, address: testAddress('grant'), addresses: [testAddress('grant')], decimals: 6 };
+  it('issues fixed 90-day grants and honors the original expiry of existing grants', () => {
+    const start = 1_800_000_000_000;
+    let now = start;
+    const previous = { id: ID, origin: SITE, account, walletName: 'Main', expires: start + 3_600_000 };
+    const storage = memoryStorage({ [WEBSITE_SESSIONS_KEY]: JSON.stringify([previous]) });
+    const sessions = new WebsiteSessions(storage, () => now);
+    const current = sessions.create(SITE, account, 'Main');
+    expect(current.expires).toBe(start + 90 * 86_400_000);
+    expect(sessions.get(previous.id, SITE)).toEqual(previous);
+    now = previous.expires;
+    expect(sessions.get(previous.id, SITE)).toBeNull();
+    expect(sessions.get(current.id, SITE)).toEqual(current);
+    now = current.expires - 1;
+    expect(sessions.get(current.id, SITE)).toEqual(current);
+    now++;
+    expect(sessions.get(current.id, SITE)).toBeNull();
+  });
   it('binds grants to the approved origin/account, expires and revokes them without storing secrets', () => {
     let now = 1_800_000_000_000;
     const storage = memoryStorage();
@@ -127,7 +144,7 @@ describe('short-lived popup SDK', () => {
   async function connected() {
     const promise = connect();
     const h = hello();
-    receive({ type: 'result', id: h.id, result: { account: ACCOUNT, session: ID, expires: Date.now() + 3_600_000 } });
+    receive({ type: 'result', id: h.id, result: { account: ACCOUNT, session: ID, expires: Date.now() + WEBSITE_SESSION_TTL } });
     return promise;
   }
   beforeEach(() => {
@@ -174,7 +191,7 @@ describe('short-lived popup SDK', () => {
     receive({ type: 'result', id: 'b'.repeat(32), result: { account: ACCOUNT } });
     await Promise.resolve();
     expect(done).toBe(false);
-    receive({ type: 'result', id: h.id, result: { account: ACCOUNT, session: ID, expires: Date.now() + 3_600_000 } });
+    receive({ type: 'result', id: h.id, result: { account: ACCOUNT, session: ID, expires: Date.now() + WEBSITE_SESSION_TTL } });
     const c = await p;
     expect(c.account).toEqual(ACCOUNT);
     expect(popup.closed).toBe(true);
@@ -221,7 +238,7 @@ describe('short-lived popup SDK', () => {
     receive({
       type: 'result',
       id: popup.postMessage.mock.calls[0]![0].id,
-      result: { account: ACCOUNT, session: ID, expires: Date.now() + 3_600_000 },
+      result: { account: ACCOUNT, session: ID, expires: Date.now() + WEBSITE_SESSION_TTL },
     });
     const c = await pending;
     const loop: Record<string, unknown> = {};
