@@ -2158,9 +2158,18 @@ main wallet continues signing across separate requests. Closing a popup after
 submission begins reports an uncertain outcome rather than a false rejection.
 
 The first review renders formatted transfers, full recipient addresses, memos
-and structured contract actions. Confirmation emphasizes net outgoing amounts
-plus the base fee. Execution costs can increase the final charge. The collapsed
-Details section includes the maximum fee, maximum MMX total and structured
+and structured contract actions. For non-native outputs and deposits the web
+popup checks the RPC network and requests at most four distinct payment
+contracts concurrently. It follows the C++ WebAPI token and NFT display
+conventions. Results appear independently, with raw units after 2.5 seconds
+or a failed lookup. Native-only requests add no reads. These public metadata
+reads never gate unlock or replace the funded transaction's currency data.
+Unit tests cover the request bound and network and metadata failures.
+Chromium tests exercise a delayed locked C-Bill preview, fractional transfers
+and exact unknown amounts using a mock node. Confirmation emphasizes net
+outgoing amounts plus the base fee. Execution costs can increase the final
+charge. The collapsed Details section includes the maximum fee, maximum MMX
+total and structured
 arguments with escaped control characters. Approval buttons remain visible
 while longer details scroll. Website-blocking input width follows the
 settings row at desktop and phone widths. Scoped styles and shared wallet UI

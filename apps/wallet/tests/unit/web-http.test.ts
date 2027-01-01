@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { testAddress } from '../e2e/mock-rpc';
 import { isBackendError, type ErrorCode } from '../../src/backend/types';
 import { checkReadPath, MAX_RESPONSE_BYTES, rejectionCode, RpcHttp, type FetchLike } from '../../src/backend/web/http';
 import { DEFAULT_RPC_URL, parseRpcUrl } from '../../src/backend/web/rpc-url';
@@ -41,6 +42,15 @@ describe('read paths', () => {
   it('allows the endpoints the wallet reads, with plain queries', () => {
     for (const ok of ['/node/info', '/chain/info', '/address?id=mmx1abc&limit=1000', '/address/history?id=mmx1abc&limit=25&until=99&since=3', '/transaction?id=ABCDEF0123']) {
       expect(checkReadPath(ok)).toBe(ok);
+    }
+  });
+
+  it('limits contract reads to one canonical MMX address', () => {
+    const id = testAddress('token');
+    const path = '/contract?id=' + id;
+    expect(checkReadPath(path)).toBe(path);
+    for (const bad of ['/contract', '/contract?id=', path + '&other=1', path + 'x', '/contract?id=' + id.toUpperCase()]) {
+      expect(() => checkReadPath(bad)).toThrow(expect.objectContaining({ code: 'invalid_argument' }));
     }
   });
 

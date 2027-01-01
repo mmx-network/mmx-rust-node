@@ -135,9 +135,17 @@ signing, arbitrary hash signing, signed transaction bytes or private keys.
 `feeLevel` is 1, 2, 3, 5 or 10, defaulting to the wallet's fee setting.
 `gasLimit` is an unsigned 32-bit execution-cost budget, default 5,000,000.
 The first review shows the requested amounts before fees, recipients, memos
-and contract actions. Confirmation highlights **Expected spend** for each
-currency. The wallet deducts change returning to its own addresses. Plain
-transfers include the locally calculated network fee.
+and contract actions. Even while locked, the wallet can identify up to four
+distinct payment tokens on its configured RPC. It checks the network with
+`GET /chain/info` and sends only each token address to `GET /contract?id=…`.
+This reveals which tokens are being reviewed. The lookup omits the wallet
+address, amount, recipient and arguments. Symbols and decimals come from the
+node. A symbol does not verify a token, so check its contract address.
+Unresolved tokens display their exact amount in atomic units.
+
+Confirmation highlights **Expected spend** for each currency. The wallet
+deducts change returning to its own addresses. Plain transfers include the
+locally calculated network fee.
 
 For contract calls and deployments, continuing to confirmation sends the
 funded transaction without signatures or the signed content hash to

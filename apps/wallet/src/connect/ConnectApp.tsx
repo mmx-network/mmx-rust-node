@@ -31,6 +31,7 @@ import { WalletClient } from './client';
 import { startWalletHost } from './host';
 import { WebsiteSessions, WEBSITE_SESSION_DAYS, type WebsiteSession } from './sessions';
 import { publicAccount } from './account';
+import { previewCurrencies, type Preview } from './preview';
 import { TransactionReview } from './TransactionReview';
 import {
   ConnectionError,
@@ -72,6 +73,7 @@ export function ConnectApp() {
   const [offers, setOffers] = useState<Offer[]>([]);
   const [selected, setSelected] = useState('');
   const [account, setAccount] = useState<Account | null>(null);
+  const [preview, setPreview] = useState<Preview>({ currencies: [], loading: true });
   const [prepared, setPrepared] = useState<PreparedTransaction | null>(null);
   const preparedRef = useRef<PreparedTransaction | null>(null);
   const [busy, setBusy] = useState(false);
@@ -255,6 +257,26 @@ export function ConnectApp() {
     }
     grant.current = saved;
     setAccount(saved.account);
+    if (flow.action === 'sendTransaction') {
+      const backend = bRef.current!;
+      let active = true;
+      const reviewing = () => active && !finished.current && !preparedRef.current;
+      const showFallback = () => {
+        if (reviewing()) setPreview(p => ({ ...p, loading: false }));
+      };
+      // Briefly wait for the symbol instead of flashing a differently scaled amount.
+      const timer = setTimeout(showFallback, 2500);
+      void previewCurrencies(flow.params.transaction, saved.account.network, path => backend.rpcGet(path), currency => {
+        if (reviewing()) setPreview(p => ({ ...p, currencies: [...p.currencies, currency] }));
+      }).finally(() => {
+        clearTimeout(timer);
+        showFallback();
+      });
+      return () => {
+        active = false;
+        clearTimeout(timer);
+      };
+    }
   }, [ready, flow, access]);
   const local = wallets.value.filter((w) => !w.error);
   // Keep the timed session in a main wallet tab, even when it starts locked.
@@ -517,7 +539,7 @@ export function ConnectApp() {
                     <pre style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere',maxHeight:'40vh',overflow:'auto'}}>{reviewMessage}</pre>
                     {reviewMessage !== flow.params.message && <Text tone="muted">Control characters and backslashes are escaped for review. The original message is signed.</Text>}
                     <Text tone="muted">The signature is bound to this website, network and wallet address.</Text>
-                  </div> : <TransactionReview transaction={flow.params.transaction} account={account} prepared={prepared} />}
+                  </div> : <TransactionReview transaction={flow.params.transaction} account={account} prepared={prepared} preview={preview} />}
                 </>
               ) : (
                 <div class="connection__loading">

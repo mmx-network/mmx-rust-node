@@ -4,6 +4,7 @@
  * plain query string, a 20 s deadline, a response size limit, no redirects,
  * no cookies, and server text never passed on to the UI.
  */
+import { normalizeAddress } from '../../lib/address';
 import { BackendError, type ErrorCode } from '../types';
 
 export type FetchLike = (input: string, init: RequestInit) => Promise<Response>;
@@ -30,6 +31,10 @@ export function checkReadPath(path: string): string {
   const q = path.indexOf('?');
   const route = q >= 0 ? path.slice(0, q) : path;
   const query = q >= 0 ? path.slice(q + 1) : '';
+  if (route === '/contract' && query.startsWith('id=')) {
+    const id = query.slice(3);
+    if (normalizeAddress(id) === id) return path;
+  }
   if (!READ_ROUTES.has(route) || !QUERY.test(query)) throw new BackendError('invalid_argument');
   return path;
 }

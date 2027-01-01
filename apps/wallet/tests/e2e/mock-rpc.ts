@@ -2,7 +2,7 @@
  * Stateful mock of the public MMX chain server for end-to-end and unit tests.
  *
  * Endpoints (as served by the C++ node's WebAPI, CORS *):
- *   GET  /node/info, /chain/info (real mainnet parameters), /address,
+ *   GET  /node/info, /chain/info (real mainnet parameters), /contract, /address,
  *        /address/history (exact since/until/limit paging),
  *        /transaction
  *   POST /transaction/validate  checks the transfer's shape, cost, balances
@@ -743,6 +743,10 @@ export class MockRpc {
       case '/node/info': {
         const ts = this.timeOf(this.height);
         return json({ __type: 'mmx.NetworkInfo', height: this.height, is_synced: this.synced, name: this.network, synced_since: this.startHeight, time_stamp: ts, time: ts / 1000, vdf_height: this.height + 109_000, node_version: 'mock' });
+      }
+      case '/contract': {
+        const token = this.tokens.get(addressParam());
+        return json(token ? { __type: 'mmx.contract.Executable', binary: testAddress('token-binary'), ...token } : null);
       }
       case '/address': {
         const address = addressParam();

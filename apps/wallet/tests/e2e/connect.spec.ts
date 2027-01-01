@@ -220,6 +220,56 @@ test('connecting, sending and rejecting each use one new popup and close it', as
   await expect(page.getByRole('button', { name: 'Lock', exact: true }).first()).toBeVisible();
 });
 
+test('a locked wallet identifies the deposit currency before unlocking or simulating', async ({ page, rpc, context }) => {
+  const token = testAddress('C-Bill');
+  await rpc.token(token, 'CBILL', { decimals: 0 });
+  const wallet = await openFundedWallet(page, address => rpc.fund({ address, amount: '50000000' }));
+  await enable(page);
+  await page.getByRole('button', { name: 'Lock', exact: true }).first().click();
+  await expect(page.getByRole('button', { name: 'Unlock', exact: true }).first()).toBeVisible();
+  const site = await context.newPage();
+  await connect(site);
+  let release!: () => void;
+  const wait = new Promise<void>(resolve => { release = resolve; });
+  await context.route('**/contract?id=' + token, async route => {
+    await wait;
+    await route.continue();
+  });
+  const popup = await requested(site, {
+    execute: [{ __type: 'mmx.operation.Deposit', address: CONTRACT, currency: token, user: wallet.addresses[0],
+      amount: '9068080', method: 'purchase', args: [testAddress('mech')] }],
+  });
+  await popup.setViewportSize({ width: 600, height: 800 });
+  await expect(popup.getByRole('button', { name: 'Unlock to review' })).toBeVisible();
+  await expect(popup.getByText('Looking up token…')).toBeVisible();
+  await expect(popup.getByText('atomic units')).toHaveCount(0);
+  release();
+  await expect(popup.locator('.connection__large-amount .amount__symbol')).toHaveText('CBILL');
+  await expect(popup.locator('.connection__large-amount .amount__number')).toHaveText('9,068,080');
+  await expect(popup.getByText('Unverified token')).toBeVisible();
+  await expect(popup.getByText('atomic units')).toHaveCount(0);
+  expect((await rpc.requests()).filter(r => r.method === 'POST')).toEqual([]);
+  await capture(popup, 'connection-cbill-preview');
+  await popup.getByRole('button', { name: 'Reject', exact: true }).click();
+  await expect.poll(() => popup.isClosed()).toBe(true);
+  expect(await rpc.broadcasts()).toEqual([]);
+});
+
+test('an unknown token keeps the exact atomic amount and its address', async ({ page, rpc, context }) => {
+  await openFundedWallet(page, address => rpc.fund({ address, amount: '50000000' }));
+  await enable(page);
+  const site = await context.newPage();
+  await connect(site);
+  const popup = await requested(site, {
+    outputs: [{ ...transfer.outputs[0], contract: testAddress('unknown'), amount: '9007199254740993' }],
+  });
+  await expect(popup.locator('.connection__large-amount')).toHaveText('9,007,199,254,740,993 atomic units');
+  await expect(popup.getByText('Unverified token')).toBeVisible();
+  await popup.getByRole('button', { name: 'Reject', exact: true }).click();
+  await expect.poll(() => popup.isClosed()).toBe(true);
+  expect(await rpc.broadcasts()).toEqual([]);
+});
+
 test('expected spend separates tokens and excludes transfers back to this wallet', async ({ page, rpc, context }) => {
   const token = testAddress('connected-token');
   await rpc.token(token, 'TKN', { decimals: 2 });
@@ -236,6 +286,8 @@ test('expected spend separates tokens and excludes transfers back to this wallet
       { ...transfer.outputs[0], contract: token, amount: '125' },
     ],
   });
+  await expect(popup.locator('.connection__transfer .amount__symbol')).toHaveText(['MMX', 'TKN']);
+  await expect(popup.locator('.connection__transfer .amount__number').last()).toHaveText('1.25');
   await quote(popup);
   const summary = popup.locator('.connection__amount-hero');
   await expect(summary.locator('.amount__symbol')).toHaveText(['TKN', 'MMX']);

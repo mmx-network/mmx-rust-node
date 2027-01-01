@@ -1,6 +1,7 @@
 import { NATIVE_CONTRACT, normalizeAddress } from '../lib/address';
 import { sanitizeText, textForReview } from '../lib/text';
 import { AddressText, Amount, AssetIcon, Badge, Disclosure, Identicon, KeyValue, KeyValueList, Text } from '../ui/components';
+import type { Preview } from './preview';
 import { transactionFunds } from './pending';
 import { object, type Account, type PreparedTransaction } from './protocol';
 
@@ -40,16 +41,17 @@ export function DetailValue({ value }: { value: unknown }) {
 function Money({
   value,
   contract,
-  prepared,
+  currencies,
+  loading,
   decimals,
-}: {
+}: Preview & {
   value: unknown;
   contract: string;
-  prepared?: PreparedTransaction | null;
   decimals: number;
 }) {
-  const currency = prepared?.currencies.find((c) => c.contract === contract);
+  const currency = currencies.find((c) => c.contract === contract);
   const known = contract === NATIVE_CONTRACT || currency;
+  if (!known && loading) return <span class="connection__empty" role="status">Looking up token…</span>;
   return known ? (
     <Amount
       value={atomic(value)}
@@ -60,6 +62,15 @@ function Money({
     <span class="connection__number">
       {atomic(value).toLocaleString()} <span class="connection__empty">atomic units</span>
     </span>
+  );
+}
+function TokenNotice({ contract }: { contract: string }) {
+  if (contract === NATIVE_CONTRACT) return null;
+  return (
+    <div class="connection__token">
+      <Badge tone="warning">Unverified token</Badge>
+      <AddressText address={contract} mode="short" />
+    </div>
   );
 }
 function Address({ address, own }: { address: string; own: boolean }) {
@@ -77,15 +88,22 @@ export function TransactionReview({
   transaction,
   account,
   prepared,
+  preview,
 }: {
   transaction: Record<string, unknown>;
   account: Account;
   prepared: PreparedTransaction | null;
+  preview: Preview;
 }) {
   const tx = prepared?.transaction ?? transaction;
   const outputs = rows(tx.outputs),
     calls = rows(tx.execute);
   const decimals = prepared?.decimals ?? account.decimals ?? 6;
+  const money = {
+    decimals,
+    currencies: prepared?.currencies ?? preview.currencies,
+    loading: !prepared && preview.loading,
+  };
   const own = new Set(account.addresses);
   const single = outputs.length === 1 && !calls.length && !tx.deploy ? outputs[0] : null;
   const deposit = calls.length === 1 && !outputs.length && !tx.deploy && calls[0]?.__type === 'mmx.operation.Deposit' ? calls[0] : null;
@@ -134,11 +152,8 @@ export function TransactionReview({
               <span class="connection__eyebrow">Expected spend</span>
               {tokens.map(([contract, amount]) => (
                 <div key={contract} class="connection__large-amount">
-                  <Money value={amount} contract={contract} prepared={prepared} decimals={decimals} />
-                  <div class="connection__token">
-                    <Badge tone="warning">Unverified token</Badge>
-                    <AddressText address={contract} mode="short" />
-                  </div>
+                  <Money value={amount} contract={contract} {...money} />
+                  <TokenNotice contract={contract} />
                 </div>
               ))}
               <div class="connection__large-amount">
@@ -150,13 +165,8 @@ export function TransactionReview({
                 <span class="connection__eyebrow">Expected to receive</span>
                 {simulation.received.map(({ contract, amount }) => (
                   <div key={contract}>
-                    <Money value={amount} contract={contract} prepared={prepared} decimals={decimals} />
-                    {contract !== NATIVE_CONTRACT && (
-                      <div class="connection__token">
-                        <Badge tone="warning">Unverified token</Badge>
-                        <AddressText address={contract} mode="short" />
-                      </div>
-                    )}
+                    <Money value={amount} contract={contract} {...money} />
+                    <TokenNotice contract={contract} />
                   </div>
                 ))}
               </div>
@@ -170,7 +180,7 @@ export function TransactionReview({
           <>
             <span class="connection__eyebrow">{deposit ? 'You deposit' : 'You send'}</span>
             <div class="connection__large-amount">
-              <Money value={deposit?.amount ?? single?.amount} contract={String(deposit?.currency ?? single?.contract ?? NATIVE_CONTRACT)} decimals={decimals} />
+              <Money value={deposit?.amount ?? single?.amount} contract={String(deposit?.currency ?? single?.contract ?? NATIVE_CONTRACT)} {...money} />
             </div>
             <span class="connection__eyebrow">Before network fees</span>
           </>
@@ -195,16 +205,11 @@ export function TransactionReview({
           {!single ? (
             <div class="connection__action-heading">
               <span>Transfer {i + 1}</span>
-              <Money value={v.amount} contract={String(v.contract)} prepared={prepared} decimals={decimals} />
+              <Money value={v.amount} contract={String(v.contract)} {...money} />
             </div>
           ) : null}
           <Address address={String(v.address ?? 'No recipient')} own={own.has(String(v.address))} />
-          {v.contract !== NATIVE_CONTRACT && (!prepared || !single || !tokens.length) ? (
-            <div class="connection__token">
-              <Badge tone="warning">Unverified token</Badge>
-              <AddressText address={String(v.contract)} mode="short" />
-            </div>
-          ) : null}
+          {(!prepared || !single || !tokens.length) && <TokenNotice contract={String(v.contract ?? NATIVE_CONTRACT)} />}
           {v.memo ? (
             <KeyValueList variant="compact">
               <KeyValue label="Memo">
@@ -227,9 +232,10 @@ export function TransactionReview({
           </div>
           {!prepared && !deposit && v.__type === 'mmx.operation.Deposit' ? (
             <div class="connection__deposit">
-              <Money value={v.amount} contract={String(v.currency)} prepared={prepared} decimals={decimals} />
+              <Money value={v.amount} contract={String(v.currency)} {...money} />
             </div>
           ) : null}
+          {!prepared && v.__type === 'mmx.operation.Deposit' && <TokenNotice contract={String(v.currency ?? NATIVE_CONTRACT)} />}
           <KeyValueList variant="compact">
             <KeyValue label="Contract" stacked>
               <AddressText address={String(v.address)} />
@@ -264,7 +270,7 @@ export function TransactionReview({
               <KeyValueList variant="compact">
                 {prepared && v.__type === 'mmx.operation.Deposit' ? (
                   <KeyValue label="Deposit">
-                    <Money value={v.amount} contract={String(v.currency)} prepared={prepared} decimals={decimals} />
+                    <Money value={v.amount} contract={String(v.currency)} {...money} />
                   </KeyValue>
                 ) : null}
                 {v.user ? (
@@ -295,7 +301,7 @@ export function TransactionReview({
               <KeyValueList variant="compact">
                 {single ? (
                   <KeyValue label="Transfer">
-                    <Money value={single.amount} contract={String(single.contract)} prepared={prepared} decimals={decimals} />
+                    <Money value={single.amount} contract={String(single.contract)} {...money} />
                   </KeyValue>
                 ) : null}
                 <KeyValue label="Base network fee">
@@ -331,7 +337,7 @@ export function TransactionReview({
                   {rows(tx.inputs).map((v, i) => (
                     <div key={i}>
                       <AddressText address={String(v.address)} mode="short" />
-                      <Money value={v.amount} contract={String(v.contract)} prepared={prepared} decimals={decimals} />
+                      <Money value={v.amount} contract={String(v.contract)} {...money} />
                     </div>
                   ))}
                 </div>
