@@ -270,7 +270,66 @@ test('an unknown token keeps the exact atomic amount and its address', async ({ 
   expect(await rpc.broadcasts()).toEqual([]);
 });
 
-test('expected spend separates tokens and excludes transfers back to this wallet', async ({ page, rpc, context }) => {
+test('a fixed token purchase labels only the MMX fees as estimated', async ({ page, rpc, context }) => {
+  const token = testAddress('C-Bill');
+  const nft = testAddress('mech');
+  await rpc.token(token, 'CBILL', { decimals: 0 });
+  const wallet = await openFundedWallet(page, async address => {
+    await rpc.fund({ address, amount: '50000000' });
+    await rpc.fund({ address, contract: token, amount: '5041520' });
+  });
+  await enable(page);
+  const site = await context.newPage();
+  await connect(site);
+  const user = wallet.addresses[0]!;
+  await context.route('**/transaction/simulate', async route => {
+    const response = await route.fetch();
+    const outputs = [{ address: user, contract: nft, amount: '1', is_nft: true }];
+    await route.fulfill({ response, json: { ...await response.json(), outputs } });
+  });
+  const popup = await requested(site, {
+    execute: [{ __type: 'mmx.operation.Deposit', address: CONTRACT, currency: token, user,
+      amount: '5041520', method: 'purchase', args: [nft] }],
+  });
+  await quote(popup);
+  const summary = popup.locator('.connection__amount-hero');
+  await expect(summary.locator('.connection__spent .connection__eyebrow')).toHaveText(['You spend', 'Estimated fees']);
+  await expect(summary.locator('.connection__spent .amount__symbol')).toHaveText(['CBILL', 'MMX']);
+  await expect(summary.locator('.connection__spent .amount__number').first()).toHaveText('5,041,520');
+  await expect(summary.locator('.connection__received .connection__eyebrow')).toHaveText('You receive');
+  await expect(summary.locator('.connection__received .amount__number')).toHaveText('1');
+  await expect(summary.locator('.connection__received .amount__symbol')).toHaveText('NFT');
+  await capture(popup, 'connection-cbill-confirm');
+  await popup.getByRole('button', { name: 'Reject', exact: true }).click();
+  await expect.poll(() => popup.isClosed()).toBe(true);
+});
+
+test('mixed payouts distinguish an NFT from a fungible token with the same symbol', async ({ page, rpc, context }) => {
+  const wallet = await openFundedWallet(page, address => rpc.fund({ address, amount: '50000000' }));
+  await enable(page);
+  const site = await context.newPage();
+  await connect(site);
+  const address = wallet.addresses[0]!;
+  await context.route('**/transaction/simulate', async route => {
+    const response = await route.fetch();
+    const outputs = [
+      { address, contract: testAddress('collectible'), amount: '1', is_nft: true },
+      { address, contract: testAddress('fungible'), amount: '1', symbol: 'NFT', decimals: 0 },
+    ];
+    await route.fulfill({ response, json: { ...await response.json(), outputs } });
+  });
+  const popup = await requested(site, {
+    execute: [{ __type: 'mmx.operation.Execute', address: CONTRACT, method: 'claim', args: [], user: address }],
+  });
+  await quote(popup);
+  const received = popup.locator('.connection__received');
+  await expect(received.locator('.connection__eyebrow')).toHaveText(['You receive', 'Expected to receive']);
+  await expect(received.locator('.amount__symbol')).toHaveText(['NFT', 'NFT']);
+  await popup.getByRole('button', { name: 'Reject', exact: true }).click();
+  await expect.poll(() => popup.isClosed()).toBe(true);
+});
+
+test('fixed spend separates tokens and excludes transfers back to this wallet', async ({ page, rpc, context }) => {
   const token = testAddress('connected-token');
   await rpc.token(token, 'TKN', { decimals: 2 });
   const wallet = await openFundedWallet(page, async address => {
@@ -290,6 +349,7 @@ test('expected spend separates tokens and excludes transfers back to this wallet
   await expect(popup.locator('.connection__transfer .amount__number').last()).toHaveText('1.25');
   await quote(popup);
   const summary = popup.locator('.connection__amount-hero');
+  await expect(summary.locator('.connection__spent .connection__eyebrow')).toHaveText('You spend');
   await expect(summary.locator('.amount__symbol')).toHaveText(['TKN', 'MMX']);
   await expect(summary.locator('.amount__number').first()).toHaveText('1.25');
   await expect(summary.getByText('Unverified token')).toBeVisible();

@@ -20,14 +20,20 @@ export interface TransactionRequest {
   feeLevel?: FeeLevel;
   gasLimit?: number;
 }
+interface SimulatedAmount {
+  contract: string;
+  amount: string;
+  /** The quantity is fixed if this transfer occurs. Execution can still fail. */
+  fixed?: boolean;
+}
 export interface PreparedTransaction {
   txid: string;
   fee: string;
   maxFee: string;
   simulation?: {
     fee: string;
-    spent: Array<{ contract: string; amount: string }>;
-    received: Array<{ contract: string; amount: string }>;
+    spent: SimulatedAmount[];
+    received: SimulatedAmount[];
   };
   expires: number;
   height: number;

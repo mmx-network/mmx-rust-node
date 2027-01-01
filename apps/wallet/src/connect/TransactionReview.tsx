@@ -1,3 +1,4 @@
+import { Fragment } from 'preact';
 import { NATIVE_CONTRACT, normalizeAddress } from '../lib/address';
 import { sanitizeText, textForReview } from '../lib/text';
 import { AddressText, Amount, AssetIcon, Badge, Disclosure, Identicon, KeyValue, KeyValueList, Text } from '../ui/components';
@@ -73,6 +74,27 @@ function TokenNotice({ contract }: { contract: string }) {
     </div>
   );
 }
+function SummaryAmounts({ amounts, spend, ...money }: Preview & {
+  amounts: Array<{ contract: string; amount: bigint | string; label: string }>;
+  spend?: boolean;
+  decimals: number;
+}) {
+  return (
+    <div class={spend ? 'connection__spent' : 'connection__received'}>
+      {amounts.map(({ contract, amount, label }, i) => (
+        <Fragment key={contract}>
+          {label !== amounts[i - 1]?.label && <span class="connection__eyebrow">{label}</span>}
+          <div class={spend ? 'connection__large-amount' : undefined}>
+            {spend && contract === NATIVE_CONTRACT
+              ? <Amount value={BigInt(amount)} decimals={money.decimals} symbol="MMX" size="xl" />
+              : <Money value={amount} contract={contract} {...money} />}
+            <TokenNotice contract={contract} />
+          </div>
+        </Fragment>
+      ))}
+    </div>
+  );
+}
 function Address({ address, own }: { address: string; own: boolean }) {
   return (
     <div class="connection__recipient">
@@ -109,12 +131,28 @@ export function TransactionReview({
   const deposit = calls.length === 1 && !outputs.length && !tx.deploy && calls[0]?.__type === 'mmx.operation.Deposit' ? calls[0] : null;
   const outgoing = prepared ? transactionFunds(prepared, account.addresses).outgoing : new Map<string, bigint>();
   const simulation = prepared?.simulation;
-  for (const { contract, amount } of simulation?.spent ?? []) {
+  const estimatedSpends = new Set<string>();
+  for (const { contract, amount, fixed } of simulation?.spent ?? []) {
     outgoing.set(contract, (outgoing.get(contract) ?? 0n) + BigInt(amount));
+    if (!fixed) estimatedSpends.add(contract);
   }
   const nativeNet = outgoing.get(NATIVE_CONTRACT) ?? 0n;
   const tokens = [...outgoing].filter(([contract, amount]) => contract !== NATIVE_CONTRACT && amount > 0n);
   const contractAction = calls.length > 0 || !!tx.deploy;
+  const spent = tokens.map(([contract, amount]) => ({
+    contract, amount, label: estimatedSpends.has(contract) ? 'Expected spend' : 'You spend',
+  }));
+  const mmxFeesOnly = simulation && nativeNet === 0n;
+  if (prepared) {
+    spent.push({
+      contract: NATIVE_CONTRACT,
+      amount: nativeNet + BigInt(simulation?.fee ?? prepared.fee),
+      label: mmxFeesOnly ? 'Estimated fees' : contractAction ? 'Expected spend' : 'You spend',
+    });
+  }
+  const received = (simulation?.received ?? []).map(({ contract, amount, fixed }) => ({
+    contract, amount, label: fixed ? 'You receive' : 'Expected to receive',
+  }));
   const hasDetails = !!prepared || !!tx.deploy || calls.some(v => v.user || (Array.isArray(v.args) && v.args.length));
   const other = Object.fromEntries(
     Object.entries(tx).filter(
@@ -145,36 +183,17 @@ export function TransactionReview({
   );
   return (
     <div class={`connection__review${single ? ' connection__review--transfer' : ''}`} role="region" aria-label="Transaction details">
-      <div class={`connection__amount-hero${simulation?.received.length ? ' connection__amount-hero--exchange' : ''}`}>
+      <div class={`connection__amount-hero${received.length ? ' connection__amount-hero--exchange' : ''}`}>
         {prepared ? (
           <>
-            <div class="connection__spent">
-              <span class="connection__eyebrow">Expected spend</span>
-              {tokens.map(([contract, amount]) => (
-                <div key={contract} class="connection__large-amount">
-                  <Money value={amount} contract={contract} {...money} />
-                  <TokenNotice contract={contract} />
-                </div>
-              ))}
-              <div class="connection__large-amount">
-                <Amount value={nativeNet + BigInt(simulation?.fee ?? prepared.fee)} decimals={decimals} symbol="MMX" size="xl" />
-              </div>
-            </div>
-            {simulation && simulation.received.length > 0 && (
-              <div class="connection__received">
-                <span class="connection__eyebrow">Expected to receive</span>
-                {simulation.received.map(({ contract, amount }) => (
-                  <div key={contract}>
-                    <Money value={amount} contract={contract} {...money} />
-                    <TokenNotice contract={contract} />
-                  </div>
-                ))}
-              </div>
+            <SummaryAmounts amounts={spent} spend {...money} />
+            {received.length > 0 && <SummaryAmounts amounts={received} {...money} />}
+            {!mmxFeesOnly && (
+              <span class="connection__eyebrow">
+                {simulation ? 'Includes estimated network and execution fees' :
+                  contractAction ? 'Simulation unavailable. Includes only the base fee.' : 'Includes the network fee'}
+              </span>
             )}
-            <span class="connection__eyebrow">
-              {simulation ? 'Includes estimated network and execution fees' :
-                contractAction ? 'Simulation unavailable. Includes only the base fee.' : 'Includes the network fee'}
-            </span>
           </>
         ) : single || deposit ? (
           <>

@@ -143,18 +143,21 @@ address, amount, recipient and arguments. Symbols and decimals come from the
 node. A symbol does not verify a token, so check its contract address.
 Unresolved tokens display their exact amount in atomic units.
 
-Confirmation highlights **Expected spend** for each currency. The wallet
-deducts change returning to its own addresses. Plain transfers include the
-locally calculated network fee.
+Confirmation shows fixed transfers and token deposits under **You spend**.
+The wallet deducts change returning to its own addresses. Plain transfers
+include the locally calculated network fee.
 
 For contract calls and deployments, continuing to confirmation sends the
 funded transaction without signatures or the signed content hash to
 `POST /transaction/simulate` on the configured RPC. This reveals the request,
 including addresses, arguments and memos, to that server before **Send now**.
 The node runs the transaction against its current state and discards the
-changes. The popup includes the estimated execution fee in MMX and shows
-**Expected to receive** separately for payouts to wallet addresses. Token
-identities use contract addresses. Unknown amounts are shown in atomic units.
+changes. A single NFT identified by the node appears under **You receive**
+when paid to the wallet. **Expected spend** and **Expected to receive** mark
+amounts that can vary with execution. If MMX only covers fees, the popup
+labels that amount **Estimated fees**. Otherwise the MMX total includes the
+estimated execution fee. Token identities use contract addresses. Unknown
+amounts are shown in atomic units.
 The estimate depends on the RPC and the current state. It cannot guarantee a
 payout or enforce a minimum received amount.
 
