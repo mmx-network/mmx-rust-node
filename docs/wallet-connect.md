@@ -1,7 +1,7 @@
 # Website connections to MMX Wallet
 
 The hosted web wallet supports a popup API for public account discovery and
-custom transaction submission. Users must first enable **Settings → Website
+custom transaction submission. Users can enable **Settings → Website
 connections → Allow website connections**. It is off by default, including when
 upgrading an existing wallet. Connecting shares the selected wallet's public
 addresses only after the user clicks **Connect**. Each transaction requires
@@ -18,6 +18,21 @@ Settings lists blocked origins with an **Unblock** action. Turning connections
 off cancels outstanding approvals as well. Neither action can recall a
 transaction already submitted to the node. Re-enabling or unblocking requires
 a new connection from the website; old approvals cannot be reused.
+
+## Guided setup
+
+Use `connect({ setup: 'welcome' })` to offer creation, import or opening a saved
+wallet when none is available. Use `setup: 'create'` for a dedicated creation
+button. Both options are also accepted on the v2 connect hello. Setup runs in
+MMX Wallet. A separate prompt lets the user turn on website connections if
+needed, then the usual consent screen opens. Setup never approves a site or
+signs a message. Blocked sites stay blocked. Turning off connections during
+a request still cancels it. Without this option, disabled connections continue
+to fail immediately.
+
+Allow up to 15 minutes for a guided connection, including setup. Wallet
+inactivity locking still applies, and the approval screen retains its two-minute
+limit. Signing and transaction timeouts are unchanged.
 
 ## Website integration
 

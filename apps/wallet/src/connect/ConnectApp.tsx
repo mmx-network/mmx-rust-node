@@ -6,8 +6,12 @@ import { sanitizeAppState } from '../lib/appstate';
 import { errorMessage, messageForCode } from '../lib/errors';
 import { websiteAccess } from '../lib/websites';
 import { sanitizeText, textForReview } from '../lib/text';
-import { setWebsiteBlocked } from '../state/settings';
-import { activeWalletId, appState, lockVersion, platform, setBackend, setWallets, upsertWallet, wallets } from '../state/core';
+import { route } from '../state/router';
+import CreateScreen from '../ui/screens/create';
+import ImportScreen from '../ui/screens/import';
+import WelcomeScreen from '../ui/screens/welcome';
+import { setAllowWebsiteConnections, setWebsiteBlocked } from '../state/settings';
+import { activeWalletId, appState, initialized, lockVersion, platform, setBackend, setWallets, upsertWallet, wallets } from '../state/core';
 import { markActivity, startIdleLock } from '../state/idle';
 import { applyAppearance } from '../styles';
 import {
@@ -53,7 +57,7 @@ import {
 
 type Target = { host: string; walletId: string };
 type Flow =
-  | { id: string; site: string; action: 'connect'; network?: string }
+  | { id: string; site: string; action: 'connect'; network?: string; setup?: 'welcome' | 'create' }
   | { id: string; site: string; action: 'sendTransaction'; session: string; params: TransactionRequest }
   | { id: string; site: string; action: 'signMessage'; session: string; params: MessageRequest };
 function fault(e: unknown): { code: string; message: string } {
@@ -128,9 +132,33 @@ export function ConnectApp() {
     applyAppearance(appState.value.settings.theme);
   });
   const access = ready && flow ? websiteAccess(appState.value.settings, flow.site) : null;
+  // Setup is opt-in for connect only. Remember the initial permission so a
+  // subsequent revocation always ends the request, even during onboarding.
+  const guided = flow?.action === 'connect' && flow.setup;
+  const [setupStarted, setSetupStarted] = useState(false);
+  const [canEnable, setCanEnable] = useState(false);
   useEffect(() => {
-    if (access) finish(undefined, { code: access, message: messageForCode(access) });
-  }, [access, ready, flow]);
+    if (!ready || !flow || finished.current) return;
+    if (guided && !setupStarted && (!access || access === 'website_connections_disabled')) {
+      initialized.value = true;
+      route.value = { name: guided === 'create' || !wallets.peek().some(w => !w.error) ? guided : 'overview' };
+      setCanEnable(access === 'website_connections_disabled');
+      setSetupStarted(true);
+      return;
+    }
+    if (!access) setCanEnable(false);
+    else if (!(canEnable && access === 'website_connections_disabled'))
+      finish(undefined, { code: access, message: messageForCode(access) });
+  }, [access, ready, flow, setupStarted, canEnable]);
+  const setupRoute = setupStarted ? route.value.name : null;
+  const onboarding = setupRoute === 'welcome' || setupRoute === 'create' || setupRoute === 'import';
+  const enabling = canEnable && access === 'website_connections_disabled';
+  useEffect(() => {
+    if (!setupStarted || onboarding || access || finished.current) return;
+    // Once setup ends, the normal short approval deadline applies.
+    clearTimeout(expiry.current);
+    expiry.current = setTimeout(() => finish(undefined, { code: 'timeout', message: 'Wallet approval expired. Request it again from the website.' }), REQUEST_TIMEOUT);
+  }, [setupStarted, onboarding, access]);
   const lastLock = useRef(lockVersion.value);
   useSignalEffect(() => {
     const version = lockVersion.value;
@@ -200,7 +228,11 @@ export function ConnectApp() {
           m.action === 'connect' &&
           (m.network === undefined || (typeof m.network === 'string' && m.network.length > 0 && m.network.length <= 256))
         )
-          next = { id: m.id, site: event.origin, action: 'connect', ...(typeof m.network === 'string' ? { network: m.network } : {}) };
+          next = {
+            id: m.id, site: event.origin, action: 'connect',
+            ...(typeof m.network === 'string' ? { network: m.network } : {}),
+            ...(m.setup === 'create' || m.setup === 'welcome' ? { setup: m.setup } : {}),
+          };
         else if (m.action === 'signMessage' && token(m.session) && messageRequest(m.params))
           next = { id: m.id, site: event.origin, action: 'signMessage', session: m.session, params: structuredClone(m.params) };
         else if (m.action === 'sendTransaction' && token(m.session) && transactionRequest(m.params))
@@ -214,7 +246,7 @@ export function ConnectApp() {
         setFlow(next);
         expiry.current = setTimeout(
           () => finish(undefined, { code: 'timeout', message: 'Wallet approval expired. Request it again from the website.' }),
-          REQUEST_TIMEOUT,
+          next.action === 'connect' && next.setup ? 15 * 60_000 : REQUEST_TIMEOUT,
         );
       } else if (m.type === 'cancel' && flowRef.current?.id === m.id) cancel();
     };
@@ -286,7 +318,8 @@ export function ConnectApp() {
     const peer = peerFor(w.id);
     return { value: peer ? `${peer.host}:${w.id}` : `local:${w.id}`, label: w.name };
   });
-  const choice = options.some((o) => o.value === selected) ? selected : (options[0]?.value ?? '');
+  const preferred = setupStarted ? options[local.findIndex(w => w.id === activeWalletId.value)] : undefined;
+  const choice = options.some((o) => o.value === selected) ? selected : (preferred?.value ?? options[0]?.value ?? '');
   const selectedWallet =
     flow && flow.action !== 'connect' ? local.find((w) => w.id === account?.walletId) : local.find((w) => w.id === choice.split(':')[1]);
   const peer = selectedWallet ? peerFor(selectedWallet.id) : undefined;
@@ -426,6 +459,50 @@ export function ConnectApp() {
       finish(undefined, { code: 'website_blocked', message: messageForCode('website_blocked') });
     } catch (e) {
       setError(errorMessage(e));
+    }
+  }
+  async function enableConnections() {
+    if (busyRef.current || finished.current || !enabling) return;
+    busyRef.current = true;
+    setBusy(true);
+    setError('');
+    try {
+      await setAllowWebsiteConnections(true);
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
+  }
+  if (guided && ready && !completed && (!access || access === 'website_connections_disabled')) {
+    if (!setupStarted) return <Spinner />;
+    if (onboarding) {
+      return (
+        <>
+          <div class="connection__setup">
+            <span>Connect to <strong>{flow.site}</strong> after setup</span>
+            <Button variant="ghost" size="sm" onClick={cancel}>Cancel request</Button>
+          </div>
+          {setupRoute === 'create' ? <CreateScreen /> : setupRoute === 'import' ? <ImportScreen /> : <WelcomeScreen />}
+        </>
+      );
+    }
+    if (enabling) {
+      return (
+        <FocusLayout headerAction={<IconButton icon="close" label="Cancel request" onClick={cancel} disabled={busy} />}>
+          <Stack gap={4}>
+            <Heading level={1}>Allow website connections?</Heading>
+            <Text><strong class="connection__origin">{flow.site}</strong> wants to connect to MMX Wallet.</Text>
+            <Text tone="muted">This turns on connection requests from websites in this browser. You choose which sites can see your public addresses and approve each transaction separately.</Text>
+            <Text tone="muted">You can turn this off in Settings. Next, review this site’s request.</Text>
+            {error ? <Banner tone="warning">{error}</Banner> : null}
+            <Button variant="primary" loading={busy} onClick={() => void enableConnections()}>Allow website connections</Button>
+            <Button disabled={busy} onClick={cancel}>Cancel</Button>
+            <Button variant="ghost" size="sm" disabled={busy} onClick={() => void block()}>Block this website</Button>
+          </Stack>
+        </FocusLayout>
+      );
     }
   }
   const title = flow?.action === 'signMessage' ? 'Sign message' : flow?.action === 'sendTransaction' ? (prepared ? 'Confirm transaction' : 'Review transaction') : 'Connect wallet';

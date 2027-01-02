@@ -1,3 +1,23 @@
+.connection__setup {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s3);
+  padding: var(--s2) var(--s4);
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  font-size: var(--text-sm);
+}
+.connection__setup span, .connection__origin {
+  overflow-wrap: anywhere;
+}
+.connection__setup button {
+  flex-shrink: 0;
+}
+.connection__setup + .focus-layout {
+  min-height: auto;
+}
+
 /* Request-sized pages: use the wallet's surfaces, typography and controls. */
 .connection {
   height: 100dvh;

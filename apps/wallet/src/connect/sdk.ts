@@ -5,6 +5,8 @@ export interface ConnectOptions {
   walletUrl?: string;
   network?: string;
   timeoutMs?: number;
+  /** Offer wallet setup before consent, or go straight to creating a wallet. */
+  setup?: 'welcome' | 'create';
 }
 export interface WalletConnection {
   readonly account: Account;
@@ -63,11 +65,13 @@ function request(options: ConnectOptions, action: 'connect' | 'sendTransaction' 
     return failure(new WalletError('invalid_wallet_url'));
   }
   if (!allowed(url) || url.username || url.password) return failure(new WalletError('invalid_wallet_url'));
-  const timeout = options.timeoutMs ?? 120_000;
+  const guided = action === 'connect' && options.setup !== undefined;
+  const timeout = options.timeoutMs ?? (guided ? 15 * 60_000 : 120_000);
   if (
     !Number.isFinite(timeout) ||
     timeout < 1 ||
-    timeout > 300_000 ||
+    timeout > (guided ? 15 * 60_000 : 300_000) ||
+    (guided && options.setup !== 'create' && options.setup !== 'welcome') ||
     (options.network !== undefined && (typeof options.network !== 'string' || !options.network.length || options.network.length > 256))
   )
     return failure(new WalletError('invalid_argument'));
@@ -189,7 +193,10 @@ function account(v: unknown, network?: string): v is Account {
 /** Call directly from a user gesture. COOP must be unsafe-none (the default)
  * or same-origin-allow-popups on the calling website. */
 export function connect(options: ConnectOptions = {}): Promise<WalletConnection> {
-  return request(options, 'connect', options.network ? { network: options.network } : {}).promise.then((result) => {
+  return request(options, 'connect', {
+    ...(options.network ? { network: options.network } : {}),
+    ...(options.setup ? { setup: options.setup } : {}),
+  }).promise.then((result) => {
     if (
       !account(result.account, options.network) ||
       typeof result.session !== 'string' ||

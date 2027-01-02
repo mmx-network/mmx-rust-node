@@ -16,7 +16,7 @@ test.beforeAll(async () => {
     res.end(`<!doctype html><title>MMX test application</title><button id="connect">Connect wallet</button><button id="send">Request transaction</button><button id="sign">Sign message</button><script type="module">
       import {connect} from '${APP_URL}wallet-sdk.js';
       window.messages=[];window.addEventListener('message',e=>window.messages.push(e.data));
-      document.querySelector('#connect').onclick=()=>{window.error=null;window.connectionPromise=connect({walletUrl:'${APP_URL}'}).then(c=>{window.connection=c;window.account=c.account;return c}).catch(e=>{window.error=e.code})};
+      document.querySelector('#connect').onclick=()=>{window.error=null;window.connectionPromise=connect({walletUrl:'${APP_URL}',setup:window.setup}).then(c=>{window.connection=c;window.account=c.account;return c}).catch(e=>{window.error=e.code})};
       document.querySelector('#sign').onclick=()=>{window.error=null;window.proof=null;window.connection.signMessage(window.signingMessage ?? 'Sign in to Metalstorm-X\\nNonce: 123').then(p=>window.proof=p).catch(e=>window.error=e.code)};
       document.querySelector('#send').onclick=()=>{window.error=null;window.result=null;window.sending=window.connection.sendTransaction(window.tx,{gasLimit:1000000}).then(r=>window.result=r).catch(e=>window.error=e.code)};
     </script>`);
@@ -26,8 +26,9 @@ test.beforeAll(async () => {
 test.afterAll(async () => {
   await new Promise<void>((resolve, reject) => server.close((e) => (e ? reject(e) : resolve())));
 });
-async function start(site: Page) {
+async function start(site: Page, setup?: 'create' | 'welcome') {
   await site.goto(DAPP);
+  if (setup) await site.evaluate(value => { Object.assign(window, { setup: value }); }, setup);
   const popup = site.waitForEvent('popup');
   await site.getByRole('button', { name: 'Connect wallet', exact: true }).click();
   return popup;
@@ -95,6 +96,46 @@ test('the public loader imports a content-hashed SDK with immutable caching acro
     const [loader, pinned] = await Promise.all([import(loaderUrl), import(url)]);
     return typeof pinned.connect === 'function' && loader.connect === pinned.connect && loader.WalletError === pinned.WalletError;
   }, { loaderUrl: `${APP_URL}wallet-sdk.js`, url })).toBe(true);
+});
+
+test('guided creation resumes in the same popup with separate permission and connection consent', async ({ page, rpc, consoleGuard }) => {
+  const popup = await start(page, 'create');
+  await consoleGuard.attach(popup);
+  await expect(popup.getByText(DAPP, { exact: true })).toBeVisible();
+  await popup.getByLabel('Wallet name').fill('Pilot');
+  await popup.getByRole('button', { name: 'Continue' }).click();
+  const words = await popup.locator('form.create-save input[name=password]').inputValue();
+  await popup.getByRole('button', { name: 'Save to password manager' }).click();
+  await popup.locator('form.unlock-credentials input[name=password]').fill(words);
+  await popup.getByRole('button', { name: 'Open wallet', exact: true }).click();
+  await expect(popup.getByRole('heading', { name: 'Allow website connections?' })).toBeVisible();
+  await expect(popup.locator('input[name=password]')).toHaveCount(0);
+  const replies = () => page.evaluate(() => (window as unknown as { messages: { type: string }[] }).messages.map(m => m.type));
+  expect(await replies()).toEqual(['ready']);
+  await popup.getByRole('button', { name: 'Allow website connections' }).click();
+  await expect(popup.getByText('Pilot', { exact: true })).toBeVisible();
+  expect(await replies()).toEqual(['ready']);
+  await popup.getByRole('button', { name: 'Connect', exact: true }).click();
+  await expect.poll(() => popup.isClosed()).toBe(true);
+  await expect.poll(() => page.evaluate(() => !!(window as unknown as { account?: unknown }).account)).toBe(true);
+  expect(await rpc.broadcasts()).toEqual([]);
+});
+
+test('guided welcome can be cancelled and never overrides a blocked site', async ({ page, context, rpc }) => {
+  let popup = await start(page, 'welcome');
+  await expect(popup.getByRole('button', { name: /Create a new wallet/ })).toBeVisible();
+  await expect(popup.getByRole('button', { name: /Import with recovery phrase/ })).toBeVisible();
+  await popup.getByRole('button', { name: 'Cancel request' }).click();
+  await expect.poll(() => error(page)).toBe('user_rejected');
+  const wallet = await context.newPage();
+  await openFundedWallet(wallet, (address) => rpc.fund({ address, amount: '50000000' }));
+  popup = await start(page, 'welcome');
+  await popup.getByRole('button', { name: 'Block this website' }).click();
+  await expect.poll(() => error(page)).toBe('website_blocked');
+  popup = await start(page, 'create');
+  await expect.poll(() => error(page)).toBe('website_blocked');
+  await expect.poll(() => popup.isClosed()).toBe(true);
+  expect(await rpc.broadcasts()).toEqual([]);
 });
 
 test('connections are off by default and denied popups close without sharing an account', async ({ page, rpc, context }) => {
